@@ -1,0 +1,7 @@
+condition,replicate,no_gaps,gaps,total,prop_gaps,chromosome
+RanT24N,1,8,11,19,0.578947368,bulk
+RanT24N,2,2,8,10,0.8,bulk
+RanT24N,3,7,5,12,0.416666667,bulk
+Control,1,4,10,14,0.714285714,bulk
+Control,2,3,12,15,0.8,bulk
+Control,3,4,7,11,0.636363636,bulk

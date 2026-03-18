@@ -1,0 +1,10 @@
+condition,date,total,intact,ruptured,prop_intact,chromosome,replicate
+Control,3_26,378,151,227,0.399470899,bulk,2
+Control,3_4,332,171,161,0.515060241,bulk,1
+Control,4_21,178,91,87,0.511235955,bulk,3
+TSA,4_27,198,102,96,0.515151515,bulk,1
+Methyl,4_27,225,117,108,0.52,bulk,1
+TSA,5_28,185,125,60,0.675675676,bulk,2
+Methyl,5_28,535,264,271,0.493457944,bulk,2
+TSA,7_26,189,121,68,0.64021164,bulk,3
+Methyl,7_26,188,97,91,0.515957447,bulk,3

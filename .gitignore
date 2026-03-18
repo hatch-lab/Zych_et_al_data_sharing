@@ -1,0 +1,12 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+# data files
+*.tif
+*.tiff
+*.nd
+*.lif
+
+# keep .csv files for public analysis

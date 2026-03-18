@@ -1,0 +1,901 @@
+---
+title: "Figure 2 rev1"
+author: "Emily Hatch"
+date: "2025-10-31"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  cache = TRUE, 
+  echo = TRUE, 
+  warning = FALSE, 
+  message = FALSE, 
+  error = FALSE,
+  fig.width = 1.75,
+  fig.height = 1.67,
+  dpi = 600
+)
+```
+
+#### Load libraries
+```{r libraries}
+# Load required libraries ----
+library(tidyverse)
+library(rstatix)
+library(ggbeeswarm)
+library(ggpubr)
+library(ggprism)
+library(stringr)
+library(ggrastr)
+library(kableExtra)
+library(magick)
+library(here)
+library(readxl)
+
+library(emmeans)
+library(multcomp)
+library(geepack)
+library(car)
+
+# Set output directory to "Figure 2"
+output_dir <- here("Figure 2")
+
+# Statistical helper function - 95% CI median ----
+median_cl <- function(x, conf = 0.95, R = 1000) {
+  boot_medians <- replicate(R, median(sample(x, replace = TRUE)))
+  alpha <- (1 - conf) / 2
+  ci <- quantile(boot_medians, probs = c(alpha, 1 - alpha), na.rm = TRUE)
+  m <- median(x, na.rm = TRUE)
+  result <- data.frame(y = m, ymin = ci[1], ymax = ci[2])
+  return(result)
+}
+
+# Molly color schemes
+gap_color<-c("#F7B538","#7EA172","#084C61","#A4C695","#448FA3","#F7B538","#DA4167",  "#EC4E20") 
+chr_color_growth<- c("#A4C695","#A4C695","#448FA3", "#448FA3") #maroon, maroon,teal, teal
+chr_color<- c("#A4C695", "#448FA3", "#7EA172","#F7B538", "#084C61", "#EC4E20") #maroon, teal, green, yellow, navy, orange
+chr3_color<- c("#A4C695", "#EC4E20", "#448FA3","#F7B538", "#084C61", "#EC4E20") #maroon, teal, green, yellow, navy,orange
+bulk_rupt_drug<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+mn_nuc_color<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+nup_color<-c("#5E5E5E","#A4C695", "#448FA3","#A36D90","#454372")
+chr19_color<- c("#448FA3", "#448FA3")
+```
+
+# Figure 2B
+### Active RNAPolII intensity MN vs nuclei DRB
+Data: pol2_bulk_quant.csv
+
+```{r}
+# Load data ----
+pol2_bulk_quant <- read_csv(here("data","pol2_bulk_quant.csv")) %>%
+  mutate(treat = factor(treat, levels = c("DMSO", "DRB_100", "DMSO_mn", "DRB_100_mn"))) %>%
+  # Remove rows where treat = "DMSO" or "DRB_100" and Area < 1 (to exclude small debris)
+  filter(!(treat %in% c("DMSO", "DRB_100") & Area < 1))
+
+# Summarize data by treatment and date ----
+pol2_bulk_summary_rep <- pol2_bulk_quant %>%
+  group_by(treat, date) %>%
+  summarise(
+    n = n(),
+    median_intensity = median(Mean, na.rm = TRUE),
+    ci_lower = quantile(Mean, 0.025, na.rm = TRUE),
+    ci_upper = quantile(Mean, 0.975, na.rm = TRUE)
+  )
+
+# Write summary to CSV ----
+write_csv(pol2_bulk_summary_rep, file.path(output_dir, "Figure_2B_pol2_bulk_summary_rep.csv"))
+
+# Display as kbl
+pol2_bulk_summary_rep %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Normalize data within each date to median of DMSO ----
+pol2_bulk_quant <- pol2_bulk_quant %>%
+  group_by(date) %>%
+  mutate(
+    median_dmso = median(Mean[treat == "DMSO"], na.rm = TRUE),
+    norm_median = Mean / median_dmso
+  ) %>%
+  ungroup()
+
+# Summarize normalized data by treatment----
+pol2_bulk_summary <- pol2_bulk_quant %>%
+  group_by(treat) %>%
+  summarise(
+    n = n(),
+    median_norm_intensity = median(norm_median, na.rm = TRUE),
+    ci_lower = quantile(norm_median, 0.025, na.rm = TRUE),
+    ci_upper = quantile(norm_median, 0.975, na.rm = TRUE)
+  )
+
+# Write summary to CSV ----
+write_csv(pol2_bulk_summary, file.path(output_dir, "Figure_2B_pol2_bulk_summary.csv"))
+
+# Display as kbl
+pol2_bulk_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Statistical analysis using k-w followed by Dunn's test ----
+
+pol2_kw <- pol2_bulk_quant %>%
+  kruskal_test(norm_median ~ treat)
+
+if(pol2_kw$p < 0.05){
+  pol2_DRB_stats <- pol2_bulk_quant %>%
+    dunn_test(norm_median ~ treat, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  pol2_DRB_stats <- pol2_kw
+}
+
+# Save statistical test results to output directory ----
+write_csv(pol2_DRB_stats, 
+          file = file.path(output_dir, "Figure_2B_pol2_DRB_stats.csv"))
+
+# Display statistical test results as kbl
+pol2_DRB_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Visualize data as beeswarm ----
+p_pol2_DRB <- ggplot(pol2_bulk_quant, aes(x = treat, y = norm_median, color = treat)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 0.8) +
+  stat_summary(fun.data = median_cl, color = "black", size = 0.05) +
+  scale_y_continuous(limits = c(0, 3.2), breaks = seq(0, 3, by = 1), expand = c(0,0)) +
+  stat_pvalue_manual(
+    data = pol2_DRB_stats,
+    label = "p.adj.signif",
+    tip.length = 0.01,
+    label.size = 2.8,
+    step.increase = 0.08
+  ) +
+  scale_x_discrete(labels = c("Ctrl\nNuc", "DRB\nNuc", "Ctrl\nMN", "DRB\nMN")) +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. RNAPolII pSer2 mean int. (au)"
+  ) +
+  scale_color_manual(values = c("#5E5E5E","#5E5E5E","#4A9B8E","#4A9B8E")) +
+  
+  # Add n values
+  geom_text(
+    data = pol2_bulk_quant %>%
+      group_by(treat) %>%
+      summarise(n = n()),
+    aes(x = treat, y = 0, label = n),
+    color = "black", size = 1.5, vjust = -0.2) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(plot.margin = unit(c(0.0, 0, 0, 0), "inches"),
+    legend.position = "none")
+
+# Save plot ----
+ggsave(filename = file.path(output_dir, "Figure_2B_pol2_DRB.svg"), plot = p_pol2_DRB, width = 1.67, height = 1.67, dpi = 600)
+
+p_pol2_DRB
+```
+
+# Figure 2C
+### MN integrity DRB
+Data: DRB_bulk_MN_integrity_summary_table.csv
+Statistics: DRB_bulk_MN_integrity_stat_table.csv
+```{r}
+# Load data ----
+DRB_bulk_summary <- read_csv(here("data","DRB_bulk_MN_integrity_summary_table.csv")) %>%
+  mutate(treatment = factor(treatment, levels = c("Control", "DRB")))
+
+DRB_bulk_summary
+```
+
+
+```{r}
+# Load statistical results ----
+DRB_bulk_stats <- read_csv(here("data/output_GEE","DRB_bulk_MN_integrity_stat_table.csv"))
+
+DRB_bulk_estimates <- read_csv(here("data/output_GEE","DRB_bulk_MN_integrity_GEE_estimates.csv"))
+
+# Visualize data as mixed bar plot (estimates, prob) and jitter plot (DRB_bulk_summary, prop_intact)
+
+p_DRB_bulk_MN_integrity <- ggplot() +
+  # Bar plot of GEE estimates ----
+  geom_bar(
+    data = DRB_bulk_estimates,
+    aes(x = treatment, y = prob, fill = treatment),
+    stat = "identity",
+    position = "dodge",
+    alpha = 0.7
+  ) +
+  geom_errorbar(
+    data = DRB_bulk_estimates,
+    aes(x = treatment, ymin = lower.CL, ymax = upper.CL),
+    width = 0.2,
+    size = 0.3
+  ) +
+  # Jitter plot of raw data ----
+  geom_beeswarm(
+    data = DRB_bulk_summary,
+    aes(x = treatment, y = prop_intact),
+    size = 1,
+    alpha = 0.8,
+    color = "darkgray"
+  ) +
+  stat_pvalue_manual(
+    data = DRB_bulk_stats,
+    label = "p.signif",
+    tip.length = 0.02,
+    label.size = 2.8,
+    y.position = 0.75
+  ) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Ctrl", "DRB")) +
+  labs(
+    title = "",
+    x = "",
+    y = "Intact proportion"
+  ) +
+  geom_text(
+    data = DRB_bulk_summary %>%
+      group_by(treatment) %>%
+      summarise(n = sum(total)),
+    aes(x = treatment, y = 0, label = n),
+    color = "black", size = 1.5, vjust = -0.2) +
+  scale_fill_manual(values = c("#5E5E5E", "#4A9B8E")) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  )
+
+# Save plot ----
+ggsave(filename = file.path(output_dir, "Figure_2C_DRB_bulk_MN_integrity.svg"), plot = p_DRB_bulk_MN_integrity, width = 1.25, height = 1.67, dpi = 600)
+
+p_DRB_bulk_MN_integrity
+```
+
+
+
+
+
+# Figure 2D
+### H3K9me2 and methylstat bulk MN
+Data: H3K9me2_bulk_methyl_quant.csv
+
+```{r}
+# Load data ----
+h3k9me2_bulk_methyl_quant <- read_csv(here("data","H3K9me2_bulk_methyl_quant.csv")) %>%
+  mutate(sample = paste(treatment, nuclei, sep = "_")) %>%
+  mutate(sample= factor(sample, levels = c("DMSO_p", "Methylstat_p", "DMSO_m", "Methylstat_m")))
+
+# Summarize data by treatment and date ----
+h3k9me2_bulk_summary_rep <- h3k9me2_bulk_methyl_quant %>%
+  group_by(sample, date) %>%
+  summarise(
+    n = n(),
+    median_intensity = median(mean_int, na.rm = TRUE),
+    ci_lower = quantile(mean_int, 0.025, na.rm = TRUE),
+    ci_upper = quantile(mean_int, 0.975, na.rm = TRUE)
+  )
+
+# Write summary to CSV ----
+write_csv(h3k9me2_bulk_summary_rep, file.path(output_dir, "Figure_2D_h3k9me2_bulk_summary_rep.csv"))
+
+# Display as kbl
+h3k9me2_bulk_summary_rep %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+```{r}
+# Normalize data within each date to median of DMSO_p ----
+h3k9me2_bulk_methyl_quant <- h3k9me2_bulk_methyl_quant %>%
+  group_by(date) %>%
+  mutate(
+    median_dmso_p = median(mean_int[sample == "DMSO_p"], na.rm = TRUE),
+    norm_median = mean_int / median_dmso_p
+  ) %>%
+  ungroup()
+
+# Summarize normalized data by treatment----
+h3k9me2_bulk_summary <- h3k9me2_bulk_methyl_quant %>%
+  group_by(sample) %>%
+  summarise(
+    n = n(),
+    median_norm_intensity = median(norm_median, na.rm = TRUE),
+    ci_lower = quantile(norm_median, 0.025, na.rm = TRUE),
+    ci_upper = quantile(norm_median, 0.975, na.rm = TRUE)
+  )
+
+# Write summary to CSV ----
+write_csv(h3k9me2_bulk_summary, file.path(output_dir, "Figure_2D_h3k9me2_bulk_summary.csv"))
+
+# Display as kbl
+h3k9me2_bulk_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Statistical analysis using k-w followed by Dunn's test on normalized data ----
+
+h3k9me2_kw <- h3k9me2_bulk_methyl_quant %>%
+  kruskal_test(norm_median ~ sample)
+
+if(h3k9me2_kw$p < 0.05){
+  h3k9me2_stats <- h3k9me2_bulk_methyl_quant %>%
+    dunn_test(norm_median ~ sample, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  h3k9me2_stats <- h3k9me2_kw
+}
+
+# Save statistical test results to output directory ----
+write_csv(h3k9me2_stats, 
+          file = file.path(output_dir, "Figure_2D_h3k9me2_stats.csv"))
+
+# Display statistical test results as kbl
+h3k9me2_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+
+```{r}
+# Visualize data as beeswarm ----
+p_h3k9me2_methyl <- ggplot(h3k9me2_bulk_methyl_quant, aes(x = sample, y = norm_median, color = sample)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 1) +
+  stat_summary(fun.data = median_cl, color = "black", size = 0.05) +
+  scale_y_continuous(limits = c(0, 8.5), breaks = seq(0, 8.5, by = 1), expand = c(0,0)) +
+  stat_pvalue_manual(
+    data = h3k9me2_stats,
+    label = "p.adj.signif",
+    tip.length = 0.01,
+    label.size = 2.8,
+    step.increase = 0.02
+  ) +
+  scale_x_discrete(labels = c("Ctrl\nNuc", "Methyl\nNuc", "Ctrl\nMN", "Methyl\nMN")) +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. H3K9me2 mean int. (AU)"
+  ) +
+  scale_color_manual(values = c("#5E5E5E","#5E5E5E","#4A9B8E","#4A9B8E")) +
+  # Add n values
+  geom_text(
+    data = h3k9me2_bulk_methyl_quant %>%
+      group_by(sample) %>%
+      summarise(n = n()),
+    aes(x = sample, y = 0, label = n),
+    color = "black", size = 1.5, vjust = -0.2) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  )
+
+# Save plot ----
+ggsave(filename = file.path(output_dir, "Figure_2D_h3k9me2_methyl.svg"), plot = p_h3k9me2_methyl, width = 1.75, height = 1.67, dpi = 600)
+
+p_h3k9me2_methyl
+```
+
+
+# Figure 2E
+### H3K27me3 and methylstat bulk MN
+Data: H3K27me3_bulk_methyl_quant.csv
+```{r}
+# Load data ----
+h3k27me3_bulk_methyl_quant <- read_csv(here("data","H3K27me3_bulk_methyl_quant.csv")) %>%
+  mutate(sample = paste(treatment, nuclei, sep = "_")) %>%
+  mutate(sample= factor(sample, levels = c("DMSO_p", "Methylstat_p", "DMSO_m", "Methylstat_m")))
+
+# Summarize data by treatment and date ----
+h3k27me3_bulk_summary_rep <- h3k27me3_bulk_methyl_quant %>%
+  group_by(sample, date) %>%
+  summarise(
+    n = n(),
+    median_intensity = median(mean_int, na.rm = TRUE),
+    ci_lower = quantile(mean_int, 0.025, na.rm = TRUE),
+    ci_upper = quantile(mean_int, 0.975, na.rm = TRUE)
+  )
+
+# Write summary to CSV ----
+write_csv(h3k27me3_bulk_summary_rep, file.path(output_dir, "Figure_2E_h3k27me3_bulk_summary_rep.csv"))
+
+# Display as kbl
+h3k27me3_bulk_summary_rep %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Normalize data within each date to median of DMSO_p ----
+h3k27me3_bulk_methyl_quant <- h3k27me3_bulk_methyl_quant %>%
+  group_by(date) %>%
+  mutate(
+    median_dmso_p = median(mean_int[sample == "DMSO_p"], na.rm = TRUE),
+    norm_median = mean_int / median_dmso_p
+  ) %>%
+  ungroup()
+
+# Summarize normalized data by treatment----
+h3k27me3_bulk_summary <- h3k27me3_bulk_methyl_quant %>%
+  group_by(sample) %>%
+  summarise(
+    n = n(),
+    median_norm_intensity = median(norm_median, na.rm = TRUE),
+    ci_lower = quantile(norm_median, 0.025, na.rm = TRUE),
+    ci_upper = quantile(norm_median, 0.975, na.rm = TRUE)
+  )
+
+# Write summary to CSV ----
+write_csv(h3k27me3_bulk_summary, file.path(output_dir, "Figure_2E_h3k27me3_bulk_summary.csv"))
+
+# Display as kbl
+h3k27me3_bulk_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Statistical analysis using k-w followed by Dunn's test on normalized data ----
+h3k27me3_kw <- h3k27me3_bulk_methyl_quant %>%
+  kruskal_test(norm_median ~ sample)
+
+if(h3k27me3_kw$p < 0.05){
+  h3k27me3_stats <- h3k27me3_bulk_methyl_quant %>%
+    dunn_test(norm_median ~ sample, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  h3k27me3_stats <- h3k27me3_kw
+}
+
+# Save statistical test results to output directory ----
+write_csv(h3k27me3_stats, 
+          file = file.path(output_dir, "Figure_2E_h3k27me3_stats.csv"))
+
+# Display statistical test results as kbl
+h3k27me3_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Visualize data as beeswarm ----
+p_h3k27me3_methyl <- ggplot(h3k27me3_bulk_methyl_quant, aes(x = sample, y = norm_median, color = sample)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 0.8) +
+  stat_summary(fun.data = median_cl, color = "black", size = 0.05) +
+  scale_y_continuous(limits = c(0, 11), breaks = seq(0, 10, by = 2), expand = c(0,0)) +
+  stat_pvalue_manual(
+    data = h3k27me3_stats,
+    label = "p.adj.signif",
+    tip.length = 0.01,
+    label.size = 2.8,
+    step.increase = 0.02
+  ) +
+  scale_x_discrete(labels = c("Ctrl\nNuc", "Methyl\nNuc", "Ctrl\nMN", "Methyl\nMN")) +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. H3K27me3 mean int. (AU)"
+  ) +
+  scale_color_manual(values = c("#5E5E5E","#5E5E5E","#4A9B8E","#4A9B8E")) +
+  # Add n values
+  geom_text(
+    data = h3k27me3_bulk_methyl_quant %>%
+      group_by(sample) %>%
+      summarise(n = n()),
+    aes(x = sample, y = 0, label = n),
+    color = "black", size = 1.5, vjust = -0.5) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  )
+
+# Save plot ----
+ggsave(filename = file.path(output_dir, "Figure_2E_h3k27me3_methyl.svg"), plot = p_h3k27me3_methyl, width = 1.75, height = 1.67, dpi = 600)
+
+p_h3k27me3_methyl
+```
+
+
+# Figure 2F
+### H3K27Ac and TSA bulk MN
+Data: H3K2ac_bulk_methyl_quant.csv
+```{r}
+# Load data ----
+h3k27ac_bulk_tsa_quant <- read_csv(here("data","H3K2ac_bulk_methyl_quant.csv")) %>%
+  mutate(sample = paste(treatment, nuclei, sep = "_")) %>%
+  mutate(sample= factor(sample, levels = c("DMSO_p", "TSA_p", "DMSO_m", "TSA_m")))
+
+# Summarize data by treatment and date ----
+h3k27ac_bulk_summary_rep <- h3k27ac_bulk_tsa_quant %>%
+  group_by(sample, date) %>%
+  summarise(
+    n = n(),
+    median_intensity = median(mean_int, na.rm = TRUE),
+    ci_lower = quantile(mean_int, 0.025, na.rm = TRUE),
+    ci_upper = quantile(mean_int, 0.975, na.rm = TRUE)
+  )
+
+# Write summary to CSV ----
+write_csv(h3k27ac_bulk_summary_rep, file.path(output_dir, "Figure_2F_h3k27ac_bulk_summary_rep.csv"))
+
+# Display as kbl
+h3k27ac_bulk_summary_rep %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+
+```{r}
+# Normalize data within each date to median of DMSO_p ----
+h3k27ac_bulk_tsa_quant <- h3k27ac_bulk_tsa_quant %>%
+  group_by(date) %>%
+  mutate(
+    median_dmso_p = median(mean_int[sample == "DMSO_p"], na.rm = TRUE),
+    norm_median = mean_int / median_dmso_p
+  ) %>%
+  ungroup()
+
+# Summarize normalized data by treatment----
+h3k27ac_bulk_summary <- h3k27ac_bulk_tsa_quant %>%
+  group_by(sample) %>%
+  summarise(
+    n = n(),
+    median_norm_intensity = median(norm_median, na.rm = TRUE),
+    ci_lower = quantile(norm_median, 0.025, na.rm = TRUE),
+    ci_upper = quantile(norm_median, 0.975, na.rm = TRUE)
+  )
+
+# Write summary to CSV ----
+write_csv(h3k27ac_bulk_summary, file.path(output_dir, "Figure_2F_h3k27ac_bulk_summary.csv"))
+
+# Display as kbl
+h3k27ac_bulk_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+
+```{r}
+# Statistical analysis using k-w followed by Dunn's test on normalized data ----
+h3k27ac_kw <- h3k27ac_bulk_tsa_quant %>%
+  kruskal_test(norm_median ~ sample)
+
+if(h3k27ac_kw$p < 0.05){
+  h3k27ac_stats <- h3k27ac_bulk_tsa_quant %>%
+    dunn_test(norm_median ~ sample, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  h3k27ac_stats <- h3k27ac_kw
+}
+
+# Save statistical test results to output directory ----
+write_csv(h3k27ac_stats, 
+          file = file.path(output_dir, "Figure_2F_h3k27ac_stats.csv"))
+
+# Display statistical test results as kbl
+h3k27ac_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+
+```{r}
+# Visualize data as beeswarm ----
+p_h3k27ac_tsa <- ggplot(h3k27ac_bulk_tsa_quant, aes(x = sample, y = norm_median, color = sample)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 0.8) +
+  stat_summary(fun.data = median_cl, color = "black", size = 0.05) +
+  scale_y_continuous(limits = c(0, 10), breaks = seq(0, 10, by = 2), expand = c(0,0)) +
+  stat_pvalue_manual(
+    data = h3k27ac_stats,
+    label = "p.adj.signif",
+    tip.length = 0.01,
+    label.size = 2.8,
+    step.increase = 0.12
+  ) +
+  scale_x_discrete(labels = c("Ctrl\nNuc", "TSA\nNuc", "Ctrl\nMN", "TSA\nMN")) +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. H3K27Ac mean int. (AU)"
+  ) +
+  scale_color_manual(values = c("#5E5E5E","#5E5E5E","#4A9B8E","#4A9B8E")) +
+  # Add n values
+  geom_text(
+    data = h3k27ac_bulk_tsa_quant %>%
+      group_by(sample) %>%
+      summarise(n = n()),
+    aes(x = sample, y = 0, label = n),
+    color = "black", size = 1.5, vjust = -0.2) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  )
+
+# Save plot ----
+ggsave(filename = file.path(output_dir, "Figure_2F_h3k27ac_tsa.svg"), plot = p_h3k27ac_tsa, width = 1.75, height = 1.67, dpi = 600)
+
+p_h3k27ac_tsa
+```
+
+# Figure 2G
+### LAD H3K9me2 shell analysis MN and N
+Data: H3K9me2_bulk_quant.xlsx
+```{r}
+# Load data ----
+bulk_shell <- read_xlsx(here("data","H3K9me2_bulk_quant.xlsx")) %>%
+  filter(shell>=3) %>%
+  group_by(cell, nuc, rep) %>%
+  mutate(mn_mean_int=mean(mean_in_shell)) %>%
+  mutate(nuclei= ifelse(grepl("^m", nuc), "m", "p"))
+
+#find number of shells
+bulk_n <- bulk_shell %>%
+  group_by(rep, nuc, cell, label) %>%
+  count() %>%
+  ungroup() %>%
+  dplyr::select(label,n)
+
+# find number of objects
+bulk_shell_n <- bulk_shell %>%
+  distinct(label) %>%
+  group_by(label,nuc, cell) %>%
+  count() %>%
+  arrange(label, cell, nuc)
+
+# Combine shell data with number of shells data and normalize ----
+shells_methyl_combine<- merge(bulk_shell, bulk_n , by="label") %>%
+  mutate(shell_norm=shell_no_3/n) %>%
+  mutate(nuc_cel=paste(nuc, cell, sep="_")) %>%
+  mutate(norm_mean_int=mean_in_shell/mn_mean_int) %>%
+  mutate(nuclei = factor(nuclei, levels = c("p", "m")))
+
+# make labels for plot titles
+chrom.labs <- c("Nuc", "MN")
+names(chrom.labs) <- c("p", "m")
+
+# Visualize data as shell plot ----
+Nuc_MN_H3K9me2_shell<-ggplot() +
+  stat_summary_bin(data=shells_methyl_combine, aes(x=shell_norm, y=norm_mean_int, color=nuclei), geom='errorbar',  bins=20, alpha=0.5) +
+  geom_point_rast(data=shells_methyl_combine, aes(x=shell_norm, y=norm_mean_int, color=nuclei), alpha=0.06, shape=16) +
+  geom_smooth(data=shells_methyl_combine, aes(x=shell_norm, y=norm_mean_int, color=nuclei),alpha=0.8, se=FALSE) +
+  scale_color_manual(values = mn_nuc_color) +
+  scale_fill_manual(values = mn_nuc_color) +
+  xlab("Nuclear shell location (0=edge, 1=center)") +
+  ylab("Norm. H3K9me2 mean int.") +
+  theme_classic() +
+  xlim(0,1) +
+  scale_y_continuous(expand = c(0,0), breaks = seq(0.5, 1.5, 0.25), limits = c(0.5,1.5)) +
+  facet_wrap(~nuclei,labeller=labeller(nuclei= chrom.labs)) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches"),
+        panel.spacing.x = unit(0.5, "cm"))
+
+# Save plot ----
+ggsave(filename = file.path(output_dir, "Figure_2G_H3K9me2_shell_Nuc_MN.svg"), 
+       plot = Nuc_MN_H3K9me2_shell, 
+       width = 3, 
+       height = 1.67, 
+       dpi = 600)
+
+Nuc_MN_H3K9me2_shell
+
+```
+
+# Figure 2H
+### LBR vs H3K27Ac
+Data: 2024_1_28_rupture_lbr_ac.xlsx
+```{r}
+# Load data ----
+lbr_ac <- read_xlsx(here("data","2024_1_28_rupture_lbr_ac.xlsx")) %>%
+  dplyr::select(date, mn, lbr, ac)
+
+# Summarize data by date and lbr status ----
+lbr_ac_summary <- lbr_ac %>%
+  group_by(date, lbr) %>%
+  summarise(
+    n = n(),
+    H3K27ac_neg = sum(ac == "r", na.rm = TRUE),
+    H3K27ac_pos = sum(ac == "i", na.rm = TRUE),
+    .groups = "drop",
+    prop_H3K27Ac_pos = H3K27ac_pos / (H3K27ac_neg + H3K27ac_pos))
+
+# Write summary to CSV ----
+write_csv(lbr_ac_summary, file.path(output_dir, "Figure_2H_lbr_ac_summary.csv"))
+
+# Summarize data by lbr status ----
+lbr_ac_summary_pool <- lbr_ac %>%
+  group_by(lbr) %>%
+  summarise(
+    n = n(),
+    H3K27ac_neg = sum(ac == "r", na.rm = TRUE),
+    H3K27ac_pos = sum(ac == "i", na.rm = TRUE),
+    .groups = "drop",
+    prop_H3K27Ac_pos = H3K27ac_pos / (H3K27ac_neg + H3K27ac_pos))
+
+# Write summary to CSV ----
+write_csv(lbr_ac_summary_pool, file.path(output_dir, "Figure_2H_lbr_ac_summary_pool.csv"))
+```
+
+```{r}
+# Statistical analysis using Fisher's exact ----
+lbr_ac_fisher <- lbr_ac %>%
+  filter(!is.na(lbr) & !is.na(ac)) %>%
+  mutate(
+    lbr_status = ifelse(lbr == "i", "LBR-", "LBR+"),
+    ac_status = ifelse(ac == "i", "H3K27Ac+", "H3K27Ac-")
+  ) %>%
+  group_by(lbr_status, ac_status) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  pivot_wider(names_from = ac_status, values_from = count, values_fill = 0)
+
+# Convert to matrix with lbr_status as rows
+mat <- lbr_ac_fisher %>%
+  column_to_rownames("lbr_status") %>%
+  as.matrix()
+
+# Ensure it's 2x2 before running fisher.test
+if (!all(dim(mat) == c(2, 2))) {
+  stop("Contingency table is not 2x2. Check factor levels or aggregation.")
+}
+
+# Run Fisher's exact test
+fisher_res <- fisher.test(mat)   # default two-sided
+print(fisher_res)
+
+# Tidy the result for easier use (p.value, estimate (odds ratio), conf.int)
+lbr_ac_stats <- tidy(fisher_res) %>%
+  add_significance("p.value") %>%
+  mutate(group1= "i", group2 = "r", x.min = 1, x.max = 2, y.position = 0.95)
+  
+# Save statistical test results to output directory ----
+write_csv(as.data.frame(lbr_ac_stats), 
+          file = file.path(output_dir, "Figure_2H_lbr_ac_fisher_stats.csv"))
+
+# Display statistical test results as kbl
+lbr_ac_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Visualize data as mixed bar and beeswarm plot ----
+p_lbr_ac <- ggplot() +
+  # Bar plot of pooled summary ----
+  geom_bar(
+    data = lbr_ac_summary_pool,
+    aes(x = lbr, y = prop_H3K27Ac_pos, fill = lbr),
+    stat = "identity",
+    position = "dodge"
+  ) +
+  # Jitter plot of raw data ----
+  geom_beeswarm(
+    data = lbr_ac_summary,
+    aes(x = lbr, y = prop_H3K27Ac_pos),
+    size = 1,
+    alpha = 0.8,
+    color = "darkgray"
+  ) +
+  stat_pvalue_manual(
+    data = lbr_ac_stats,,
+    label = "p.value.signif",
+    tip.length = 0.02,
+    label.size = 2.8
+  ) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Intact\nLBR-", "Rupt\nLBR+")) +
+  labs(
+    title = "",
+    x = "",
+    y = "Prop. H3K27Ac+"
+  ) +
+  geom_text(
+    data =lbr_ac_summary_pool,
+    aes(x = lbr, y = 0, label = n),
+    color = "black", size = 1.5, vjust = -0.2) +
+  scale_fill_manual(values = c("#5E5E5E", "#5E5E5E")) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  )
+
+# Save plot ----
+ggsave(filename = file.path(output_dir, "Figure_2H_lbr_ac.svg"), plot = p_lbr_ac, width = 1.25, height = 1.67, dpi = 600)
+
+p_lbr_ac
+```
+
+# Figure 2I
+### MN integrity methylstat and TSA
+Data: meth_tsa_bulk.csv
+Data: estimates_Methylstat_TSA_bulk_GEE.csv
+Stats: stat_methylstat
+```{r}
+# Load data ----
+meth_tsa_bulk <- read_csv(here("data","meth_tsa_bulk.csv")) %>%
+  mutate(Label = paste(condition, chromosome, sep = "_")) %>%
+  mutate(Label = factor(Label, levels = c("Control_bulk", "Methyl_bulk", "TSA_bulk")))
+
+# Load pooled data ---
+# Read in summary data
+summary_methylstat <- read_csv(here("data/output_GEE","estimates_Methylstat_TSA_bulk_GEE.csv"))
+summary_methylstat$Label <- factor(summary_methylstat$Label, levels = c("Control_bulk", "Methyl_bulk", "TSA_bulk"))
+
+# Read in statistical test results
+stat_methylstat <- read_csv(here("data/output_GEE","summary_Methylstat_TSA_bulk_GEE.csv")) %>%
+  mutate(y.position = c(1.1, 1.0, 0.9)) # Manually set y positions for p-value brackets
+
+stat_methylstat
+```
+
+
+```{r}
+# Visualize data as mixed bar plot (estimates, prob) and jitter plot (meth_tsa_bulk, prop_intact)
+p_methylstat_intact <- ggplot() +
+  geom_bar(data = summary_methylstat, aes(x = Label, y = prob, fill = Label), stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_errorbar(data = summary_methylstat, aes(x = Label, y = prob, ymin = prob - SE, ymax = prob + SE), width = 0.2, position = position_dodge(0.9), linewidth = 0.5) +
+  geom_beeswarm(data = meth_tsa_bulk, aes(x = Label, y = prop_intact), alpha = 0.8, size = 1, color = "darkgray") +
+  scale_fill_manual(values = bulk_rupt_drug) +
+  #stat_pvalue_manual(stat_methylstat, label = "p.signif") +
+  scale_x_discrete(labels = c("Control_bulk" = "Ctrl", "Methyl_bulk" = "Methyl", "TSA_bulk" = "TSA")) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  labs(title = "",
+       x = "",
+       y = "Intact proportion") +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0, 0)) +
+  geom_text(data = meth_tsa_bulk%>%group_by(Label) %>% summarize(n = sum(total)), aes(x = Label, y = 0, label = n), size = 1.5, vjust = -0.3) +
+  annotate("text", x = 2, y = 0.9, label = "n.s.", size = 2.8)
+
+# Save plot
+ggsave(plot = p_methylstat_intact, 
+       filename = file.path(output_dir, "Figure_2I_meth_tsa_MN_int.svg"),
+       width = 1.5, height = 1.67, dpi = 600)
+
+p_methylstat_intact
+```
+

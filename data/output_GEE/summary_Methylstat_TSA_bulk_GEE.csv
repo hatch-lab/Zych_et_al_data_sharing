@@ -1,0 +1,4 @@
+group1,group2,SE,p.adj,p.signif,y.position
+Control_bulk,Methyl_bulk,0.10519443365223678,0.37330637116138365,ns,NA
+Control_bulk,TSA_bulk,0.29671261274280264,0.1810539724219653,ns,NA
+Methyl_bulk,TSA_bulk,0.20320062165364736,0.1423665446206387,ns,NA

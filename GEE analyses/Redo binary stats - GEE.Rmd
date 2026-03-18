@@ -1,0 +1,870 @@
+---
+title: "Redo binary stats - GEE"
+author: "Emily Hatch"
+date: "2025-10-07"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  cache = TRUE, 
+  echo = TRUE, 
+  warning = FALSE, 
+  message = FALSE, 
+  error = FALSE,
+  fig.width = 6,
+  fig.height = 4,
+  dpi = 600
+)
+```
+### Load libraries
+
+```{r libraries}
+# Load required libraries ----
+library(tidyverse)
+library(readxl)
+library(stringr)
+library(kableExtra)
+library(magick)
+library(lme4)
+library(glmmTMB)
+#install.packages("emmeans")
+library(emmeans)
+library(multcomp)
+library(geepack)
+library(car)
+
+# Create output directory if needed
+if (!dir.exists("output_GEE")) {
+  dir.create("output_GEE")
+}
+
+```
+
+# Goal
+Previously we used Barnard's test for statistical significance for 2x2 tables with multiple replicates. However, when the replicates are inconsistently significant, it's not clear what these results mean. 
+
+GEE is specifically designed for clustered/correlated data. The id tells GEE:
+Which observations belong together (same cluster)
+How to estimate the correlation structure
+How to calculate robust standard errors
+
+*GEE:*
+
+- Models population-averaged effects (marginal model)
+- Focuses on the average response across the population
+- Doesn't require distributional assumptions about random effects
+- Robust when random effects distribution is uncertain
+- Best for inference about population means
+
+Overall, the GEE is appropriate for our data since we want to understand the average effect across replicates without making strong assumptions about random effects.
+
+For each analysis, need to extract
+1. predicted means, SE, and 95% CI from the GEE model using emmeans
+2. p values from pairwise comparisons or from gee$coefficients
+
+## MN chr drug integrity -GEE
+```{r}
+# Read in data - Chr 19 methyl, DRB, DZNep, Chr 18, methyl
+df_mn <- read_csv("data/Combined_chr_drug_data_H3K27Ac.csv") %>%
+  filter(condition != "DZNep",
+         condition != "DRB") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_mn <- df_mn %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,1,1,2,2,2,2,3,3,3,3,4))
+
+# GEE with binomial family (proportion of intact MN)
+gee_mn <- geeglm(cbind(intact, ruptured) ~ Label, 
+                  id = clean_id, 
+                  data = df_mn, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+summary(gee_mn)
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_mn)
+
+# Extract population means, SE, and 95% CI for each Label group
+emm_mn <- emmeans(gee_mn, ~ Label, type = "response")
+gee_mn_estimates <- as.data.frame(emm_mn)
+
+# Save table for plotting
+write_csv(gee_mn_estimates, "output_GEE/estimates_MN_chr_drug_GEE.csv")
+
+# Post-hoc pairwise comparisons with Tukey adjustment
+posthoc_mn <- emmeans(gee_mn, pairwise ~ Label, adjust = "tukey")
+
+# Extract pairwise comparisons
+pairwise_mn <- as.data.frame(posthoc_mn$contrasts)
+pairwise_mn <- pairwise_mn %>%
+ separate(contrast, into = c("group1", "group2"), sep = " - ", remove = FALSE) %>%
+  mutate(
+    # Clean group names
+    group1 = trimws(group1),
+    group2 = trimws(group2),
+    # Format p-values
+    p.adj = p.value,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    # Y position for plotting (adjust as needed)
+    y.position = NA  # Will be set based on your plot scale
+  ) %>%
+  dplyr::select(group1, group2, SE, p.adj, p.signif, y.position)
+
+# Save pairwise comparisons
+write_csv(pairwise_mn, "output_GEE/pairwise_comparisons_MN_chr_drug_GEE.csv")
+
+# Print pairwise comparisons
+print(pairwise_mn)
+```
+
+# Chr18/19 TSA
+```{r}
+df_tsa <- read_csv("data/Combined_chr_drug_data_LBR.csv") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_tsa <- df_tsa %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,1,1,2,2,2,2,3,3,3,3,4))
+
+# GEE with binomial family (proportion of intact MN)
+gee_tsa <- geeglm(cbind(intact, ruptured) ~ Label, 
+                  id = clean_id, 
+                  data = df_tsa, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_tsa)
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_tsa)
+
+# Extract population means, SE, and 95% CI for each Label group
+emm_tsa <- emmeans(gee_tsa, ~ Label, type = "response")
+gee_tsa_estimates <- as.data.frame(emm_tsa)
+
+# Save table for plotting
+write_csv(gee_tsa_estimates, "output_GEE/estimates_TSA_chr_drug_GEE.csv")
+
+# Post-hoc pairwise comparisons with Tukey adjustment
+posthoc_tsa <- emmeans(gee_tsa, pairwise ~ Label, adjust = "tukey")
+
+# Extract pairwise comparisons
+pairwise_tsa <- as.data.frame(posthoc_tsa$contrasts)
+pairwise_tsa <- pairwise_tsa %>%
+ separate(contrast, into = c("group1", "group2"), sep = " - ", remove = FALSE) %>%
+  mutate(
+    # Clean group names
+    group1 = trimws(group1),
+    group2 = trimws(group2),
+    # Format p-values
+    p.adj = p.value,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    # Y position for plotting (adjust as needed)
+    y.position = NA  # Will be set based on your plot scale
+  ) %>%
+  dplyr::select(group1, group2, SE, p.adj, p.signif, y.position)
+
+# Save pairwise comparisons
+write_csv(pairwise_tsa, "output_GEE/pairwise_comparisons_TSA_chr_drug_GEE.csv")
+
+# Print pairwise comparisons
+print(pairwise_tsa)
+```
+# NL gaps methlstat and TSA - GEE
+```{r}
+df_nl <- read_csv("data/chr_drug_NL_gaps.csv") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_nl <- df_nl %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,1,1,2,2,2,2,3,3,3,3))
+
+# GEE with binomial family (proportion of intact MN)
+gee_nl <- geeglm(cbind(gaps, no_gaps) ~ Label, 
+                  id = clean_id, 
+                  data = df_nl, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_nl)
+
+# Extract population means, SE, and 95% CI for each Label group
+emm_nl <- emmeans(gee_nl, ~ Label, type = "response")
+gee_nl_estimates <- as.data.frame(emm_nl)
+
+# Save table for plotting
+write_csv(gee_nl_estimates, "output_GEE/estimates_NL_gaps_chr_drug_GEE.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_nl)
+
+# Post-hoc pairwise comparisons with Tukey adjustment
+posthoc_nl <- emmeans(gee_nl, pairwise ~ Label, adjust = "tukey")
+
+# Extract pairwise comparisons
+pairwise_nl <- as.data.frame(posthoc_nl$contrasts)
+pairwise_nl <- pairwise_nl %>%
+ separate(contrast, into = c("group1", "group2"), sep = " - ", remove = FALSE) %>%
+  mutate(
+    # Clean group names
+    group1 = trimws(group1),
+    group2 = trimws(group2),
+    # Format p-values
+    p.adj = p.value,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    # Y position for plotting (adjust as needed)
+    y.position = NA  # Will be set based on your plot scale
+  ) %>%
+  dplyr::select(group1, group2, SE, p.adj, p.signif, y.position)
+
+# Save pairwise comparisons
+
+write_csv(pairwise_nl, "output_GEE/pairwise_comparisons_NL_gaps_chr_drug_GEE.csv")
+
+# Print pairwise comparisons
+print(pairwise_nl)
+
+```
+# NL gaps methlstat and TSA - GLM
+(since we know the replicate clustering is probably not that important due to very small n values for some replicates)
+
+```{r}
+## GLM with binomial family (proportion of intact MN)
+glm_nl <- glm(cbind(gaps, no_gaps) ~ Label, 
+               data = df_nl, 
+               family = binomial)
+
+# Extract population means, SE, and 95% CI for each Label group
+emm_nl_glm <- emmeans(glm_nl, ~ Label, type = "response")
+glm_nl_estimates <- as.data.frame(emm_nl_glm)
+
+# Save table for plotting
+write_csv(glm_nl_estimates, "output_GEE/estimates_NL_gaps_chr_drug_GLM.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(glm_nl, test = "Chisq")
+
+# Post-hoc pairwise comparisons with Tukey adjustment
+posthoc_nl_glm <- emmeans(glm_nl, pairwise ~ Label, adjust = "tukey")
+
+# Extract pairwise comparisons
+pairwise_nl_glm <- as.data.frame(posthoc_nl_glm$contrasts)
+pairwise_nl_glm <- pairwise_nl_glm %>%
+ separate(contrast, into = c("group1", "group2"), sep = " - ", remove = FALSE) %>%
+  mutate(
+    # Clean group names
+    group1 = trimws(group1),
+    group2 = trimws(group2),
+    # Format p-values
+    p.adj = p.value,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    # Y position for plotting (adjust as needed)
+    y.position = NA  # Will be set based on your plot scale
+  ) %>%
+  dplyr::select(group1, group2, SE, p.adj, p.signif, y.position)
+
+# Save pairwise comparisons
+write_csv(pairwise_nl_glm, "output_GEE/pairwise_comparisons_NL_gaps_chr_drug_GLM.csv")
+
+# Print pairwise comparisons
+print(pairwise_nl_glm)
+```
+### Break apart the chromosome 18 and 19 data since they are different
+```{r}
+# Chr 18
+df_nl_18 <- df_nl %>%
+  filter(chromosome == "18") %>%
+  # Reset factor levels for condition
+  mutate(condition = factor(condition, levels = c("DMSO", "TSA")))
+
+# GLM with binomial family (proportion of MN with NL gaps) for chr 18
+glm_nl_18 <- glm(cbind(gaps, no_gaps) ~ condition, 
+               data = df_nl_18, 
+               family = binomial)
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(glm_nl_18, test = "Chisq")
+
+# Extract population means, SE, and 95% CI for each condition group
+emm_nl_18 <- emmeans(glm_nl_18, ~ condition, type = "response")
+glm_nl_18_estimates <- as.data.frame(emm_nl_18)
+
+# Save table for plotting
+write_csv(glm_nl_18_estimates, "output_GEE/estimates_NL_gaps_chr18_GLM.csv")
+
+# Extract pvalue and groups for plotting with y position
+glm_nl_18_summary <- as.data.frame(summary(glm_nl_18)$coefficients) %>%
+  rownames_to_column(var = "group") %>%
+  mutate(
+    p.value = `Pr(>|z|)`,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value >= 0.05 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    y.position = NA  # Set based on your plot scale
+  ) %>%
+  dplyr::select(group, Estimate, "Std. Error", p.value, p.signif, y.position)
+
+# Save summary
+write_csv(glm_nl_18_summary, "output_GEE/summary_NL_gaps_chr18_GLM.csv")
+
+# Chr 19
+df_nl_19 <- df_nl %>%
+  filter(chromosome == "19") %>%
+  # Reset factor levels for condition
+  mutate(condition = factor(condition, levels = c("DMSO", "Methyl")))
+
+# GLM with binomial family (proportion of MN with NL gaps) for chr 19
+glm_nl_19 <- glm(cbind(gaps, no_gaps) ~ condition, 
+                  data = df_nl_19, 
+                  family = binomial)
+
+# Extract population means, SE, and 95% CI for each condition group
+emm_nl_19 <- emmeans(glm_nl_19, ~ condition, type = "response")
+glm_nl_19_estimates <- as.data.frame(emm_nl_19)
+
+# Save table for plotting
+write_csv(glm_nl_19_estimates, "output_GEE/estimates_NL_gaps_chr19_GLM.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(glm_nl_19, test = "Chisq")
+
+# Extract pvalue and groups for plotting with y position
+glm_nl_19_summary <- as.data.frame(summary(glm_nl_19)$coefficients) %>%
+  rownames_to_column(var = "group") %>%
+  mutate(
+    p.value = `Pr(>|z|)`,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value >= 0.05 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    y.position = NA  # Set based on your plot scale
+  ) %>%
+  dplyr::select(group, Estimate, "Std. Error", p.value, p.signif, y.position)
+
+# Save summary
+write_csv(glm_nl_19_summary, "output_GEE/summary_NL_gaps_chr19_GLM.csv")
+
+# Combine pvalue summaries for chr 18 and 19
+glm_nl_summary <- bind_rows(glm_nl_18_summary, glm_nl_19_summary) %>%
+  filter(group!= "(Intercept)") %>%
+  mutate(group1 = c("DMSO_18", "DMSO_19"),
+         group2 = c("TSA_18", "Methyl_19"))
+
+write_csv(glm_nl_summary, "output_GEE/summary_NL_gaps_chr18_19_GLM.csv")
+
+# Print summary
+print(glm_nl_summary)
+```
+Fig. 1K is not significant for chrom 19.
+
+
+# RanT24N bulk MN integrity
+```{r}
+df_rant24n <- read_csv("data/RanT24N_bulk.csv") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_rant24n <- df_rant24n %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,2,2,3,3))
+
+# GEE with binomial family (proportion of intact MN)
+gee_rant24n <- geeglm(cbind(intact, ruptured) ~ Label, 
+                  id = clean_id, 
+                  data = df_rant24n, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_rant24n)
+
+# Extract population means, SE, and 95% CI for each Label group
+emm_rant24n <- emmeans(gee_rant24n, ~ Label, type = "response")
+gee_rant24n_estimates <- as.data.frame(emm_rant24n)
+
+# Save table for plotting
+write_csv(gee_rant24n_estimates, "output_GEE/estimates_RanT24N_bulk_GEE.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_rant24n)
+
+# Extract pvalues and groups for plotting with y position
+gee_rant24n_summary <- as.data.frame(summary(gee_rant24n)$coefficients) %>%
+  rownames_to_column(var = "group") %>%
+  filter(group != "(Intercept)") %>%
+  mutate(
+      p.value = `Pr(>|W|)`,
+      p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"),
+    y.position = NA,
+    group1 = "Control_bulk",
+    group2 = "RanT24N_bulk"
+  ) %>%
+  dplyr::select(group1, group2, Estimate, Std.err, Wald, p.value, p.signif, y.position)
+
+# Save summary
+write_csv(gee_rant24n_summary, "output_GEE/summary_RanT24N_bulk_GEE.csv")
+
+# Print summary
+print(gee_rant24n_summary)
+
+```
+# Chr 18 RanT24N NL gaps
+```{r}
+df_rant24n_nl <- read_csv("data/chr18_rant24n_gap_summary.csv") %>%
+  mutate(chromosome = "18") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_rant24n_nl <- df_rant24n_nl %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,2,2,3,3))
+
+# GEE with binomial family (proportion of MN with gaps)
+gee_rant24n_nl <- geeglm(cbind(gaps, no_gaps) ~ Label, 
+                  id = clean_id, 
+                  data = df_rant24n_nl, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_rant24n_nl)
+
+# Extract population means, SE, and 95% CI for each Label group
+emm_rant24n_nl <- emmeans(gee_rant24n_nl, ~ Label, type = "response")
+gee_rant24n_nl_estimates <- as.data.frame(emm_rant24n_nl)
+# Save table for plotting
+write_csv(gee_rant24n_nl_estimates, "output_GEE/estimates_RanT24N_NL_gaps_GEE.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_rant24n_nl)
+
+# Export p value and groups for plotting with y position
+gee_rant24n_nl_summary <- as.data.frame(summary(gee_rant24n_nl)$coefficients) %>%
+  rownames_to_column(var = "group") %>%
+  filter(group != "(Intercept)") %>%
+  mutate(
+  # p.value = round to 3 digits
+    p.value = round(`Pr(>|W|)`, 5),
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    y.position = NA,
+    group1 = "Control_18",
+    group2 = "RanT24N_18",
+  ) %>%
+  dplyr::select(group1, group2, Estimate, Std.err, Wald, p.value, p.signif, y.position)
+
+# Save summary
+write_csv(gee_rant24n_nl_summary, "output_GEE/summary_RanT24N_NL_gaps_GEE.csv")
+
+# Print summary
+print(gee_rant24n_nl_summary)
+```
+```{r}
+summary(gee_rant24n_nl)
+```
+
+
+# LeptB bulk MN integrity
+```{r}
+df_leptb <- read_csv("data/leptb_bulk.csv") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_leptb <- df_leptb %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,2,2,3,3))
+
+# GEE with binomial family (proportion of intact MN)
+gee_leptb <- geeglm(cbind(intact, ruptured) ~ Label, 
+                  id = clean_id, 
+                  data = df_leptb, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_leptb)
+
+#Extract population means, SE, and 95% CI for each Label group
+emm_leptb <- emmeans(gee_leptb, ~ Label, type = "response")
+gee_leptb_estimates <- as.data.frame(emm_leptb)
+
+# Save table for plotting
+write_csv(gee_leptb_estimates, "output_GEE/estimates_LeptB_bulk_GEE.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_leptb)
+
+# Extract p value and groups for plotting with y position
+gee_leptb_summary <- as.data.frame(summary(gee_leptb)$coefficients) %>%
+  rownames_to_column(var = "group") %>%
+  filter(group != "(Intercept)") %>%
+  mutate(
+    p.value = `Pr(>|W|)`,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    y.position = NA ,
+    group1 = "Control_bulk",
+    group2 = "LeptB_bulk"
+  ) %>%
+  dplyr::select(group1, group2, Estimate, Std.err, Wald, p.value, p.signif, y.position)
+
+# Save summary
+write_csv(gee_leptb_summary, "output_GEE/summary_LeptB_bulk_GEE.csv")
+
+# Print summary
+print(gee_leptb_summary)
+```
+# RCC1 bulk MN integrity
+```{r}
+df_rcc1 <- read_csv("data/rcc1_bulk.csv") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_rcc1 <- df_rcc1 %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,1,2,2,2,3,3,3))
+
+# GEE with binomial family (proportion of intact MN)
+gee_rcc1 <- geeglm(cbind(intact, ruptured) ~ Label, 
+                  id = clean_id, 
+                  data = df_rcc1, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_rcc1)
+
+#Extract population means, SE, and 95% CI for each Label group
+emm_rcc1 <- emmeans(gee_rcc1, ~ Label, type = "response")
+gee_rcc1_estimates <- as.data.frame(emm_rcc1)
+
+# Save table for plotting
+write_csv(gee_rcc1_estimates, "output_GEE/estimates_RCC1_bulk_GEE.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_rcc1)
+
+# Post-hoc pairwise comparisons with Tukey adjustment
+posthoc_rcc1 <- emmeans(gee_rcc1, pairwise ~ Label, adjust = "tukey")
+
+# Extract pairwise comparisons
+pairwise_rcc1 <- as.data.frame(posthoc_rcc1$contrasts)
+pairwise_rcc1 <- pairwise_rcc1 %>%
+ separate(contrast, into = c("group1", "group2"), sep = " - ", remove = FALSE) %>%
+  mutate(
+    # Clean group names
+    group1 = trimws(group1),
+    group2 = trimws(group2),
+    # Format p-values
+    p.adj = p.value,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    # Y position for plotting (adjust as needed)
+    y.position = NA  # Will be set based on your plot scale
+  ) %>%
+  dplyr::select(group1, group2, SE, p.adj, p.signif, y.position)
+
+# Save summary
+write_csv(pairwise_rcc1, "output_GEE/summary_RCC1_bulk_GEE.csv")
+
+# Print summary
+print(pairwise_rcc1)
+
+```
+
+# LeptB Chr 18-19 MN integrity
+```{r}
+df_leptb_chr <- read_csv("data/leptb_chr18_19_rupture.csv") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_leptb_chr <- df_leptb_chr %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,1,1,2,2,2,2,3,3,3,3))
+
+# GEE with binomial family (proportion of intact MN)
+gee_leptb_chr <- geeglm(cbind(intact, ruptured) ~ Label, 
+                  id = replicate, 
+                  data = df_leptb_chr, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_leptb_chr)
+
+# Extract population means, SE, and 95% CI for each Label group
+emm_leptb_chr <- emmeans(gee_leptb_chr, ~ Label, type = "response")
+gee_leptb_chr_estimates <- as.data.frame(emm_leptb_chr)
+
+# Save table for plotting
+write_csv(gee_leptb_chr_estimates, "output_GEE/estimates_LeptB_chr18_19_GEE.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_leptb_chr)
+# Post-hoc pairwise comparisons with Tukey adjustment
+posthoc_leptb_chr <- emmeans(gee_leptb_chr, pairwise ~ Label, adjust = "tukey")
+# Extract pairwise comparisons
+pairwise_leptb_chr <- as.data.frame(posthoc_leptb_chr$contrasts)
+pairwise_leptb_chr <- pairwise_leptb_chr %>%
+ separate(contrast, into = c("group1", "group2"), sep = " - ", remove = FALSE) %>%
+  mutate(
+    # Clean group names
+    group1 = trimws(group1),
+    group2 = trimws(group2),
+    # Format p-values
+    p.adj = p.value,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    # Y position for plotting (adjust as needed)
+    y.position = NA  # Will be set based on your plot scale
+  ) %>%
+  dplyr::select(group1, group2, SE, p.adj, p.signif, y.position)
+
+# Save summary
+write_csv(pairwise_leptb_chr, "output_GEE/summary_LeptB_chr18_19_GEE.csv")
+
+# Print summary
+print(pairwise_leptb_chr)
+```
+# Chr 19 Rcc1 MN integrity
+```{r}
+df_rcc1_chr19 <- read_csv("data/chr19_rcc1_rupture.csv") %>%
+  mutate(Label = paste(condition, Chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_rcc1_chr19 <- df_rcc1_chr19 %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,2,2,3,3,4,4))
+
+# GEE with binomial family (proportion of intact MN)
+gee_rcc1_chr19 <- geeglm(cbind(intact, ruptured) ~ Label, 
+                  id = clean_id, 
+                  data = df_rcc1_chr19, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_rcc1_chr19)
+
+#Extract population means, SE, and 95% CI for each Label group
+emm_rcc1_chr19 <- emmeans(gee_rcc1_chr19, ~ Label, type = "response")
+gee_rcc1_chr19_estimates <- as.data.frame(emm_rcc1_chr19)
+
+# Save table for plotting
+write_csv(gee_rcc1_chr19_estimates, "output_GEE/estimates_RCC1_chr19_GEE.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_rcc1_chr19)
+
+# Extract p value and groups for plotting with y position
+gee_rcc1_chr19_summary <- as.data.frame(summary(gee_rcc1_chr19)$coefficients) %>%
+  rownames_to_column(var = "group") %>%
+  filter(group != "(Intercept)") %>%
+  mutate(
+    p.value = `Pr(>|W|)`,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    y.position = NA ,
+    group1 = "Control_19",
+    group2 = "RCC1H2A_19"
+  ) %>%
+  dplyr::select(group1, group2, Estimate, Std.err, Wald, p.value, p.signif, y.position)
+
+
+# Save summary
+write_csv(gee_rcc1_chr19_summary, "output_GEE/summary_RCC1_chr19_GEE.csv")
+
+# Print summary
+print(gee_rcc1_chr19_summary)
+
+```
+# Methylstat and TSA bulk MN integrity - together
+```{r}
+df_methylstat <- read_csv("data/meth_tsa_bulk.csv") %>%
+  filter(condition != "Ctrl_TSA") %>%
+  mutate(replicate = case_when(
+    date == "3_4" ~ "R1",
+    date == "3_26" ~ "R2",
+    date == "4_21" ~ "R3",
+    date == "4_27" ~ "R1",
+    date == "5_28" ~ "R2",
+    date == "7_26" ~ "R3"
+  ))
+
+# Manually create a clean ID based on row order
+df_methylstat <- df_methylstat %>%
+  arrange(replicate, condition) %>%
+   mutate(clean_id = c(1,1,1,2,2,2,3,3,3))
+
+# GEE with binomial family (proportion of intact MN)
+gee_methylstat <- geeglm(cbind(intact, ruptured) ~ condition, 
+                  id = clean_id, 
+                  data = df_methylstat, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_methylstat)
+
+#Extract population means, SE, and 95% CI for each Label group
+emm_methylstat <- emmeans(gee_methylstat, ~ condition, type = "response")
+gee_methylstat_estimates <- as.data.frame(emm_methylstat)
+
+# Save table for plotting
+write_csv(gee_methylstat_estimates, "output_GEE/estimates_Methylstat_TSA_bulk_GEE.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_methylstat)
+
+# Post-hoc pairwise comparisons with Tukey adjustment
+posthoc_methylstat <- emmeans(gee_methylstat, pairwise ~ condition, adjust = "tukey")
+# Extract pairwise comparisons
+pairwise_methylstat <- as.data.frame(posthoc_methylstat$contrasts)
+pairwise_methylstat <- pairwise_methylstat %>%
+ separate(contrast, into = c("group1", "group2"), sep = " - ", remove = FALSE) %>%
+  mutate(
+    # Clean group names
+    group1 = trimws(group1),
+    group2 = trimws(group2),
+    # Format p-values
+    p.adj = p.value,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    # Y position for plotting (adjust as needed)
+    y.position = NA  # Will be set based on your plot scale
+  ) %>%
+  dplyr::select(group1, group2, SE, p.adj, p.signif, y.position)
+
+# Save summary
+write_csv(pairwise_methylstat, "output_GEE/summary_Methylstat_TSA_bulk_GEE.csv")
+
+# Print summary
+print(pairwise_methylstat)
+```
+
+# Chr 18 and 19 hypo MN integrity
+```{r}
+df_hypo <- read_csv("data/hypo_chr18_19_rupture.csv") %>%
+  mutate(Label = paste(condition, Chromosome, sep = "_"))
+
+# Manually create a clean ID based on row order
+df_hypo <- df_hypo %>%
+  arrange(replicate, Label) %>%
+   mutate(clean_id = c(1,1,1,1,2,2,3,3,3,3,4,4,4,4))
+
+# GEE with binomial family (proportion of intact MN)
+gee_hypo <- geeglm(cbind(intact, ruptured) ~ Label, 
+                  id = clean_id, 
+                  data = df_hypo, 
+                  family = binomial, 
+                  corstr = "exchangeable")
+
+summary(gee_hypo)
+
+# Extract population means, SE, and 95% CI for each Label group
+emm_hypo <- emmeans(gee_hypo, ~ Label, type = "response")
+gee_hypo_estimates <- as.data.frame(emm_hypo)
+
+# Save table for plotting
+write_csv(gee_hypo_estimates, "output_GEE/estimates_Hypo_chr18_19_GEE.csv")
+
+# ANOVA to get overall p-value (aka Wald test)
+anova(gee_hypo)
+
+# Post-hoc pairwise comparisons with Tukey adjustment
+posthoc_hypo <- emmeans(gee_hypo, pairwise ~ Label, adjust = "tukey")
+
+# Extract pairwise comparisons
+pairwise_hypo <- as.data.frame(posthoc_hypo$contrasts)
+pairwise_hypo <- pairwise_hypo %>%
+ separate(contrast, into = c("group1", "group2"), sep = " - ", remove = FALSE) %>%
+  mutate(
+    # Clean group names
+    group1 = trimws(group1),
+    group2 = trimws(group2),
+    # Format p-values
+    p.adj = p.value,
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"
+    ),
+    # Y position for plotting (adjust as needed)
+    y.position = NA  # Will be set based on your plot scale
+  ) %>%
+  dplyr::select(group1, group2, SE, p.adj, p.signif, y.position)
+
+# Save summary
+write_csv(pairwise_hypo, "output_GEE/summary_Hypo_chr18_19_GEE.csv")
+
+# Print summary
+print(pairwise_hypo)
+
+```
+

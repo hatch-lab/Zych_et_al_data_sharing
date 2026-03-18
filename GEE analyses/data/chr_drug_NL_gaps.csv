@@ -1,0 +1,13 @@
+﻿date,replicate,Condition_chromosome,chromosome,condition,total,no_gaps,gaps
+11_11,1,18,18,DMSO,8,2,6
+11_30,3,18,18,DMSO,10,5,5
+11_16,2,18,18,DMSO,7,1,6
+12_15,1,19,19,DMSO,9,7,2
+12_16_1,2,19,19,DMSO,6,4,2
+12_16_2,3,19,19,DMSO,5,3,2
+10_21,3,methyl19,19,Methyl,9,1,8
+9_16,1,methyl19,19,Methyl,10,7,3
+9_30,2,methyl19,19,Methyl,3,2,1
+10_24,3,TSA18,18,TSA,7,4,3
+9_16,1,TSA18,18,TSA,9,6,3
+9_30,2,TSA18,18,TSA,10,7,3

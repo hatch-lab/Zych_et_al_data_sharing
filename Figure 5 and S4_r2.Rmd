@@ -1,0 +1,712 @@
+---
+title: "Figure 5 S4 rev2"
+author: "Emily Hatch"
+date: "2025-11-24"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  cache = TRUE, 
+  echo = TRUE, 
+  warning = FALSE, 
+  message = FALSE, 
+  error = FALSE,
+  fig.width = 1.75,
+  fig.height = 1.67,
+  dpi = 600
+)
+```
+
+#### Load libraries
+```{r libraries}
+# Load required libraries ----
+library(tidyverse)
+library(rstatix)
+library(ggbeeswarm)
+library(ggpubr)
+library(ggprism)
+library(stringr)
+library(ggrastr)
+library(kableExtra)
+library(magick)
+library(here)
+library(readxl)
+
+library(emmeans)
+library(multcomp)
+library(geepack)
+library(car)
+
+# Set output directory to "Figure 5 and S4"
+output_dir <- here("Figure 5 and S4")
+
+# Statistical helper function - 95% CI median ----
+median_cl <- function(x, conf = 0.95, R = 1000) {
+  boot_medians <- replicate(R, median(sample(x, replace = TRUE)))
+  alpha <- (1 - conf) / 2
+  ci <- quantile(boot_medians, probs = c(alpha, 1 - alpha), na.rm = TRUE)
+  m <- median(x, na.rm = TRUE)
+  result <- data.frame(y = m, ymin = ci[1], ymax = ci[2])
+  return(result)
+}
+
+# Molly color schemes
+chr_color_growth<- c("#A4C695","#A4C695","#448FA3", "#448FA3") #maroon, maroon,teal, teal
+chr_color<- c("#A4C695", "#448FA3", "#7EA172","#F7B538", "#084C61", "#EC4E20") #maroon, teal, green, yellow, navy, orange
+bulk_rupt_drug<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+mn_nuc_color<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+nup_color<-c("#5E5E5E","#A4C695", "#448FA3","#A36D90","#454372")
+chr19_color<- c("#448FA3", "#448FA3")
+shell_color<-c("#084C61","#A4C695", "#448FA3")
+LAD_color<-c("#5E5E5E","#A4C695", "#448FA3")
+```
+
+# Figure 5B
+### Chr 18 and 19 H3K27me3 norm. intden
+Data: chr_H3K27me3_methlyl_quant.xlsx
+Normalize all intden values to median IntDen of control for each date
+```{r}
+# Load data ---
+chr18_19_H3K27me3<- read_excel("data/chr_H3K27me3_methlyl_quant.xlsx") %>% filter(!is.na(cell)) %>%
+  mutate(cond_chr= paste(cond, chr, sep = "_")) %>%
+  mutate(cond_chr = factor(cond_chr, levels = c("DMSO_c18", "methyl_c18", 
+                                         "DMSO_c19", "methyl_c19")))
+
+# Normalize intden to median of  for each date and nuclei type
+chr18_19_H3K27me3 <- chr18_19_H3K27me3 %>%
+  group_by(date) %>%
+        mutate(
+          intden_ctrl_p = median(intden[cond == "DMSO" & nuclei == "p"]),
+          intden_norm_ctrl = intden / intden_ctrl_p
+        ) %>%
+        dplyr::select(-intden_ctrl_p) %>%
+        ungroup()
+
+# Filter for nuclei = m
+chr18_19_H3K27me3_data_m <- chr18_19_H3K27me3 %>%
+  filter(nuclei == "m")
+
+# Summary of intden_norm_ctrl by cond_chr
+chr18_19_H3K27me3_m_summary <- chr18_19_H3K27me3_data_m %>%
+  group_by(cond_chr) %>%
+  summarise(
+    n = n(),
+    median_intden_norm = median(intden_norm_ctrl, na.rm = TRUE),
+    sd_intden_norm = sd(intden_norm_ctrl, na.rm = TRUE)
+  )
+
+# Write summary to CSV
+write.csv(chr18_19_H3K27me3_m_summary, file = file.path(output_dir, "Figure5B_chr18_19_H3K27me3_methyl_summary.csv"), row.names = FALSE)
+
+# Display as kbl
+chr18_19_H3K27me3_m_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"), full_width = FALSE)
+
+```
+
+```{r}
+# Statistical test kw followed by Dunn's test between conditions for each chromosome
+chr18_19_H3K27me3_data_m_kw <- chr18_19_H3K27me3_data_m %>%
+  kruskal_test(intden_norm_ctrl ~ cond_chr)
+
+if (chr18_19_H3K27me3_data_m_kw$p < 0.05) {
+  chr18_19_H3K27me3_m_stats <- chr18_19_H3K27me3_data_m %>%
+    dunn_test(intden_norm_ctrl ~ cond_chr) %>%
+    add_significance() %>%
+    add_xy_position(x = "cond_chr")
+} else {
+  chr18_19_H3K27me3_m_stats <- data.frame()
+}
+
+# Write stats to CSV
+write_csv(chr18_19_H3K27me3_m_stats, file = file.path(output_dir, "Figure5B_chr18_19_H3K27me3_methyl_stats.csv"))
+
+# Display as kbl
+chr18_19_H3K27me3_m_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = FALSE)
+
+```
+
+```{r}
+# Filter stats for visualization
+chr18_19_H3K27me3_m_stats_vis <- chr18_19_H3K27me3_m_stats %>%
+  filter((group1 == "DMSO_c18" & group2 == "methyl_c18") |
+           (group1 == "DMSO_c19" & group2 == "methyl_c19") |
+           (group1 == "DMSO_c18" & group2 == "DMSO_c19")) %>%
+  mutate(y.position = c(0.06, 0.065, 0.06))  # Manually set y positions for p-value brackets
+
+# Visualize norm_intden for chr 18 and 19 as beeswarm with 95% CI of median
+p_chr18_19_H3K27me3_norm <- ggplot(chr18_19_H3K27me3_data_m, aes(x = cond_chr, y = intden_norm_ctrl, color = chr)) +
+  theme_prism(base_size = 8, base_fontface = "plain", axis_text_angle = 0) +
+  scale_color_manual(values = chr_color) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.3, alpha = 0.5, cex = 1.5) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. H3K27me3 sum int."
+  ) +
+  scale_y_continuous(limits = c(0, 0.07), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Ctrl\nChr 18", "Methyl\nChr 18", 
+                              "Ctrl\nChr 19", "Methyl\nChr 19")) +
+  stat_pvalue_manual(chr18_19_H3K27me3_m_stats_vis, label = "p.adj.signif", label.size = 2.8, tip.length = 0.01) +
+  geom_text(
+    data = chr18_19_H3K27me3_data_m %>% group_by(cond_chr) %>% summarize(n = n()),
+    aes(x = cond_chr, y = 0, label = n),
+    color = "black", size = 1.5, vjust = -0.5
+  )
+
+# Save plot
+ggsave(filename = file.path(output_dir, "Figure5B_chr18_19_H3K27me3_norm_intden.svg"),
+       plot = p_chr18_19_H3K27me3_norm,
+       width = 2,
+       height = 1.67,
+       units = "in",
+       dpi = 600)
+
+p_chr18_19_H3K27me3_norm
+```
+
+# Figure 5C
+### Chr 18 and 19 MN integrity Methyl
+Data: Combined_chr_drug_data_H3K27Ac.csv
+Stats: output_GEE/estimates_MN_chr_drug_GEE.csv
+output_GEE/pairwise_comparisons_MN_chr_drug_GEE.csv
+```{r}
+# Load data ---
+df_mn <- read_csv("data/Combined_chr_drug_data_H3K27Ac.csv") %>%
+  filter(condition != "DZNep",
+         condition != "DRB") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"),
+         prop_intact = intact/total)
+
+# Set factors
+df_mn$Label <- factor(df_mn$Label, levels = c("DMSO_18", "Methyl_18","DMSO_19", "Methyl_19"))
+
+# Read in summary data
+summary_mn <- read_csv("data/output_GEE/estimates_MN_chr_drug_GEE.csv")
+summary_mn$Label <- factor(summary_mn$Label, levels = c("DMSO_18", "Methyl_18","DMSO_19", "Methyl_19"))
+
+# Read in statistical test results
+stat_mn <- read_csv("data/output_GEE/pairwise_comparisons_MN_chr_drug_GEE.csv") %>%
+  filter(group1 == "DMSO_18" & group2 == "Methyl_18"
+         | group1 == "DMSO_19" & group2 == "Methyl_19"
+         ) %>%
+  mutate(y.position = c(0.75))  # Manually set y positions for p-value brackets
+
+stat_mn
+```
+
+
+```{r}
+# Visualize data ---
+plot_mn <- ggplot() +
+  geom_bar(data = summary_mn, aes(x = Label, y = prob, fill = Label), stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_beeswarm(data = df_mn, aes(x = Label, y = prop_intact), alpha = 0.8, size = 1, color = "darkgray") +
+    geom_errorbar(data = summary_mn, aes(x = Label, y = prob, ymin = prob - SE, ymax = prob + SE), width = 0.2, position = position_dodge(0.9), linewidth = 0.5) +
+  scale_fill_manual(values = chr_color_growth) +
+  stat_pvalue_manual(stat_mn, label = "p.signif",
+                     tip.length = 0.02, 
+                     label.size = 2.8) +
+  theme_prism(base_size = 8, base_fontface = "plain", axis_text_angle = 0) +
+  labs(title = "",
+       x = "",
+       y = "Intact proportion") +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+  scale_x_discrete(labels = c("DMSO_18" = "Ctrl\nChr18", "DMSO_19" = "Ctrl\nChr19",
+                                      "Methyl_18" = "Methyl\nChr18", "Methyl_19" = "Methyl\nChr19")) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0, 0)) +
+  geom_text(data = df_mn%>%group_by(Label) %>% summarize(n = sum(total)), aes(x = Label, y = 0, label = n), size = 1.5, vjust = -0.3)
+
+# Save plot ---
+ggsave(filename = file.path(output_dir, "Figure5C_MN_integrity_methylation.svg"),
+       plot = plot_mn,
+       width = 1.75,
+       height = 1.67,
+       units = "in",
+       dpi = 600)
+
+plot_mn
+
+```
+
+# Figure S4C
+### Chr 18 and 19 H3K9me2 Norm intden intensity
+Data: chr18_19_sum_h3k9me2.xlsx
+```{r}
+# Load data ---
+chr18_19_H3K9me2<- read_excel("data/chr18_19_sum_h3k9me2.xlsx") %>%
+  mutate(chrom= factor(chrom, levels = c("c18", "c19")))
+
+# Add intden_norm_p column for each date
+chr18_19_H3K9me2 <- chr18_19_H3K9me2 %>%
+  group_by(date) %>%
+  mutate(
+          intden_ctrl_p = median(intden[nuclei == "p"]),
+          intden_norm_ctrl = intden / intden_ctrl_p
+        ) %>%
+        dplyr::select(-intden_ctrl_p) %>%
+        ungroup()
+
+# Filter for nuclei = m
+chr18_19_H3K9me2_m <- chr18_19_H3K9me2 %>%
+  filter(nuclei == "m")
+
+# Summarize MN:N ratio by chrom and date
+chr18_19_H3K9me2_summary <- chr18_19_H3K9me2_m %>%
+  group_by(chrom) %>%
+  summarise(
+    n = n(),
+    median_intden_norm = median(intden_norm_ctrl, na.rm = TRUE),
+    sd_intden_norm = sd(intden_norm_ctrl, na.rm = TRUE)
+  )
+
+# Write summary to CSV
+write.csv(chr18_19_H3K9me2_summary, file = file.path(output_dir, "FigureS4C_chr18_19_H3K9me2_summary.csv"), row.names = FALSE)
+
+# Display as kbl
+chr18_19_H3K9me2_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"), full_width = FALSE)
+```
+```{r}
+# Statistical test wilcoxon test between chr18 and chr19 MN:N ratio
+chr18_19_H3K9me2_stats <- chr18_19_H3K9me2_m %>%
+  wilcox_test(intden_norm_ctrl ~ chrom) %>%
+  add_significance() %>%
+  add_xy_position()
+
+# WRite stats to CSV
+write_csv(chr18_19_H3K9me2_stats, file = file.path(output_dir, "FigureS4C_chr18_19_H3K9me2_stats.csv"))
+
+# Display as kbl
+chr18_19_H3K9me2_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"), full_width = FALSE)
+```
+
+```{r}
+# Visualize MN:N ratio for chr 18 and 19 as beeswarm with 95% CI of median
+p_chr18_19_H3K9me2 <- ggplot(chr18_19_H3K9me2_m, aes(x = chrom, y = intden_norm_ctrl, color = chrom)) +
+  theme_prism(base_size = 8, base_fontface = "plain", axis_text_angle = 0) +
+  scale_color_manual(values = chr_color) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0.05), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.3, alpha = 0.5, cex = 2) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. H3K9me2 sum int."
+  ) +
+  scale_y_continuous(limits = c(0, 0.05), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Chr18", "Chr19")) +
+  stat_pvalue_manual(chr18_19_H3K9me2_stats, label = "p.signif", label.size = 2.8, tip.length = 0.01, bracket.nudge.y = .005) +
+  geom_text(data = chr18_19_H3K9me2_m %>% group_by(chrom) %>% summarize(n = n()), aes(x = chrom, y = 0, label = n), color = "black", size = 1.5, vjust = -0.5)
+
+# Save plot
+ggsave(filename = file.path(output_dir, "FigureS4C_chr18_19_H3K9me2_MNtoN_ratio.svg"),
+       plot = p_chr18_19_H3K9me2,
+       width = 1.15,
+       height = 1.67,
+       units = "in",
+       dpi = 600)
+
+p_chr18_19_H3K9me2
+
+```
+# Figure S4D
+### H3K9me2 edge analysis
+Data: 2022_2_9_H3K9me2_18_19_shells.xlsx
+```{r}
+# Load data ---
+chr18_19_H3K9me2_data_m <- read_excel("data/2022_2_9_H3K9me2_18_19_shells.xlsx") %>%
+ filter(shell>=4) %>%
+  group_by(chromosome, treatment, label) %>%
+  mutate(mn_mean_int=mean(avg_int_area))
+
+#find number of shells
+methyl19_n <- chr18_19_H3K9me2_data_m %>%
+  group_by(chromosome, treatment, label) %>%
+  count() %>%
+  ungroup() %>%
+  dplyr::select(label,n) 
+
+#find number of mn
+methyl19_shell_n <- chr18_19_H3K9me2_data_m %>%
+  distinct(label) %>%
+  group_by(treatment, chromosome) %>%
+  count() 
+
+#normalize shell number and filter out outer shells which include background
+shells_methyl_combine<- merge(chr18_19_H3K9me2_data_m, methyl19_n , by="label") %>%
+  mutate(shell_norm=shell_no_3/n) %>%
+  mutate(treat_ch=paste(treatment, chromosome, sep="_")) %>%
+  mutate(norm_mean_int=avg_int_area/mn_mean_int) 
+
+#make labels for plot titles
+chrom.labs <- c("Chr18", "Chr19")
+names(chrom.labs) <- c("c18", "c19")
+
+# Visualize data ---
+H3K9me2_c18_c19 <- ggplot() +
+  stat_summary_bin(data=shells_methyl_combine, aes(x=shell_norm, y=norm_mean_int, color=treatment), geom='errorbar',  bins=20, alpha=0.5) +
+  geom_point_rast(data=shells_methyl_combine, aes(x=shell_norm, y=norm_mean_int, color=treatment), alpha=0.06, shape=16) +
+  geom_smooth(data=shells_methyl_combine, aes(x=shell_norm, y=norm_mean_int, color=treatment),alpha=0.8, se=FALSE) +
+  scale_color_manual(values = LAD_color, labels = c("Ctrl" = "Ctrl", "methylstat" = "Methyl", "TSA" = "TSA")) + 
+  scale_fill_manual(values = LAD_color, labels = c("Ctrl" = "Ctrl", "methylstat" = "Methyl", "TSA" = "TSA")) +
+  xlab("Nuclear shell location (0=edge, 1=center)") +
+  ylab("Norm. H3K9me2 mean int.") +
+  theme_classic() +
+  xlim(0,1) +
+  scale_y_continuous(expand = c(0,0), breaks = seq(0.5, 1.5, 0.25), limits = c(0.5,1.5)) +
+  facet_wrap(~chromosome,labeller=labeller(chromosome= chrom.labs)) +
+  theme_prism(base_size = 8, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.box.background = element_rect(fill = NA, color = NA),
+        legend.text=element_text(size=6), 
+        legend.position = c(1, 1),
+        legend.title=element_text(size=0),
+        legend.key.size = unit(0.3, "cm"),
+        panel.spacing.x = unit(0.5, "cm"))
+
+# Save plot ---
+ggsave(filename = file.path(output_dir, "FigureS4D_H3K9me2_edge_analysis_chr18_19.svg"),
+       plot = H3K9me2_c18_c19,
+       width = 3,
+       height = 1.67,
+       units = "in",
+       dpi = 600)
+
+H3K9me2_c18_c19
+
+```
+
+
+
+# Figure 5D
+### Chr 18 and 19 H3K27Ac Norm. intden intensity
+Data: chr_TSA_sum_quant.xlsx
+```{r}
+# Load data ---
+chr18_19_H3K27Ac<- read_excel("data/chr_TSA_sum_quant.xlsx") %>%
+  mutate(cond_chr = paste(treat, chr, sep = "_")) %>%
+  mutate(chr = factor(chr, levels = c("c18", "c19")),
+         cond_chr= factor(cond_chr, levels = c("DMSO_c18", "TSA_c18", 
+                                                "DMSO_c19", "TSA_c19")))
+
+# Add column for intden_norm_control
+chr18_19_H3K27Ac <- chr18_19_H3K27Ac %>%
+  group_by(date) %>%
+  mutate(intden_ctrl_p = median(intdent[treat == "DMSO" & region == "p"]),
+          intden_norm_ctrl = intdent / intden_ctrl_p
+  ) %>%
+  ungroup() %>%
+  dplyr::select(-intden_ctrl_p)
+
+# Filter for region = m
+chr18_19_H3K27Ac_data_t <- chr18_19_H3K27Ac %>%
+  filter(region == "m")
+
+# Summary of norm intdent by cond_chr
+chr18_19_H3K27Ac_t_summary <- chr18_19_H3K27Ac_data_t %>%
+  group_by(cond_chr) %>%
+  summarise(
+    n = n(),
+    median_intden_norm = median(intden_norm_ctrl, na.rm = TRUE),
+    sd_intden_norm = sd(intden_norm_ctrl, na.rm = TRUE)
+  )
+
+# Write summary to CSV
+write_csv(chr18_19_H3K27Ac_t_summary, file = file.path(output_dir, "Figure5D_chr18_19_H3K27Ac_tsa_summary.csv"))
+
+# Display as kbl
+chr18_19_H3K27Ac_t_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = FALSE)
+
+```
+
+```{r}
+# Statistical test - kw followed by Dunn's
+chr18_19_H3K27Ac_data_t_kw <- chr18_19_H3K27Ac_data_t %>%
+  kruskal_test(intden_norm_ctrl ~ cond_chr)
+
+if (chr18_19_H3K27Ac_data_t_kw$p < 0.05) {
+  chr18_19_H3K27Ac_t_stats <- chr18_19_H3K27Ac_data_t %>%
+    dunn_test(intden_norm_ctrl ~ cond_chr) %>%
+    add_significance() %>%
+    add_xy_position(x = "cond_chr")
+} else {
+  chr18_19_H3K27Ac_t_stats <- data.frame()
+}
+
+# Write stats to CSV
+write_csv(chr18_19_H3K27Ac_t_stats, file = file.path(output_dir, "Figure5D_chr18_19_H3K27Ac_tsa_stats.csv"))
+
+# Display as kbl
+chr18_19_H3K27Ac_t_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = FALSE)
+
+
+```
+
+```{r}
+# Filter stats for visualization
+chr18_19_H3K27Ac_t_stats_vis <- chr18_19_H3K27Ac_t_stats %>%
+  filter((group1 == "DMSO_c18" & group2 == "TSA_c18") |
+           (group1 == "DMSO_c19" & group2 == "TSA_c19") |
+           (group1 == "DMSO_c18" & group2 == "DMSO_c19")) %>%
+  mutate(y.position = c(0.095, 0.09, 0.095))  # Manually set y positions for p-value brackets
+
+# Visualize norm_intden for chr 18 and 19 as beeswarm with 95% CI of median
+p_chr18_19_H3K27Ac_norm <- ggplot(chr18_19_H3K27Ac_data_t, aes(x = cond_chr, y = intden_norm_ctrl, color = chr)) +
+  theme_prism(base_size = 8, base_fontface = "plain", axis_text_angle = 0) +
+  scale_color_manual(values = chr_color) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.3, cex = 1.5, alpha = 0.5)+
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. H3K27Ac sum int."
+  ) +
+  scale_y_continuous(limits = c(0, 0.1), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Ctrl\nChr 18", "TSA\nChr 18", 
+                              "Ctrl\nChr 19", "TSA\nChr 19")) +
+  stat_pvalue_manual(chr18_19_H3K27Ac_t_stats_vis, label = "p.adj.signif", label.size = 2.8, tip.length = 0.01) +
+  geom_text(data = chr18_19_H3K27Ac_data_t %>% group_by(cond_chr) %>% summarize(n = n()), aes(x = cond_chr, y = 0, label = n), color = "black", size = 1.5, vjust = -0.2)
+
+# Save plot
+ggsave(filename = file.path(output_dir, "Figure5D_chr18_19_H3K27Ac_tsa_norm_intden.svg"),
+       plot = p_chr18_19_H3K27Ac_norm,
+       width = 2,
+       height = 1.67,
+       units = "in",
+       dpi = 600)
+
+p_chr18_19_H3K27Ac_norm
+
+```
+
+
+# Figure 5E
+### Chr 18 and 19 MN integrity TSA
+Data: Combined_chr_drug_data_LBR.csv
+Stats: output_GEE/estimates_TSA_chr_drug_GEE.csv
+output_GEE/pairwise_comparisons_TSA_chr_drug_GEE.csv
+```{r}
+# Read in data
+df_tsa <- read_csv("data/Combined_chr_drug_data_LBR.csv") %>%
+  mutate(Label = paste(condition, chromosome, sep = "_"),
+         prop_intact = intact/total)
+
+# Set factors
+df_tsa$Label <- factor(df_tsa$Label, levels = c("DMSO_18", "TSA_18","DMSO_19", "TSA_19"))
+
+# Read in summary data
+summary_tsa <- read_csv("data/output_GEE/estimates_TSA_chr_drug_GEE.csv")
+summary_tsa$Label <- factor(summary_tsa$Label, levels = c("DMSO_18", "TSA_18","DMSO_19", "TSA_19"))
+
+# Read in statistical test results
+stat_tsa <- read_csv("data/output_GEE/pairwise_comparisons_TSA_chr_drug_GEE.csv") %>%
+  filter(group1 == "DMSO_18" & group2 == "TSA_18"
+         | group1 == "DMSO_19" & group2 == "TSA_19"
+         ) %>%
+  mutate(y.position = c(0.9))  # Manually set y positions for p-value brackets
+
+stat_tsa
+```
+
+
+```{r}
+# Visualize data ---
+plot_tsa <- ggplot() +
+  geom_bar(data = summary_tsa, aes(x = Label, y = prob, fill = Label), stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_beeswarm(data = df_tsa, aes(x = Label, y = prop_intact), alpha = 0.8, size = 1, color = "darkgray") +
+  geom_errorbar(data = summary_tsa, aes(x = Label, y = prob, ymin = prob - SE, ymax = prob + SE), width = 0.2, position = position_dodge(0.9), linewidth = 0.5) +
+  scale_fill_manual(values = chr_color_growth) +
+  stat_pvalue_manual(stat_tsa, label = "p.signif",
+                     tip.length = 0.02, 
+                     label.size = 2.8) +
+  theme_prism(base_size = 8, base_fontface = "plain", axis_text_angle = 0) +
+  labs(title = "",
+       x = "",
+       y = "Intact proportion") +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+  scale_x_discrete(labels = c("DMSO_18" = "Ctrl\nChr18", "DMSO_19" = "Ctrl\nChr19",
+                                      "TSA_18" = "TSA\nChr18", "TSA_19" = "TSA\nChr19")) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0, 0)) +
+  geom_text(data = df_tsa%>%group_by(Label) %>% summarize(n = sum(total)), aes(x = Label, y = 0, label = n), size = 1.5, vjust = -0.3)
+
+# Save plot ---
+ggsave(filename = file.path(output_dir, "Figure5E_MN_integrity_TSA.svg"),
+       plot = plot_tsa,
+       width = 1.75,
+       height = 1.67,
+       units = "in",
+       dpi = 600)
+
+plot_tsa
+```
+
+# Figure S4E
+### MN:Nuc RNAPolII intensity in chr 18 and 19
+Data: chr_pol2_sum_quant.xlsx
+
+```{r}
+# Load data ---
+chr18_19_RNAPolII_data_m <- read_excel("data/chr_pol2_sum_quant.xlsx") %>%
+ mutate(mnpn_ratio = mean/mean[nuclei=="p"]) %>%
+  filter(nuclei=="m") %>%
+  mutate(chrom = factor(chrom, levels = c("c18", "c19")))
+
+# Summarize mnpn_ratio by chrom
+chr18_19_RNAPolII_summary <- chr18_19_RNAPolII_data_m %>%
+  group_by(chrom) %>%
+  summarise(
+    n = n(),
+    median_mnpn_ratio = median(mnpn_ratio, na.rm = TRUE),
+    sd_mnpn_ratio = sd(mnpn_ratio, na.rm = TRUE)
+  )
+
+# Write summary to CSV
+write_csv(chr18_19_RNAPolII_summary, file = file.path(output_dir, "FigureS4E_chr18_19_RNAPolII_summary.csv"))
+
+# Display as kbl
+chr18_19_RNAPolII_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = FALSE)
+
+```
+```{r}
+# Statistical test - Wilcoxon test between chromosomes
+chr18_19_RNAPolII_stats <- chr18_19_RNAPolII_data_m %>%
+  wilcox_test(mnpn_ratio ~ chrom) %>%
+  add_significance() %>%
+  add_xy_position()
+
+# Write stats to CSV
+write_csv(chr18_19_RNAPolII_stats, file = file.path(output_dir, "FigureS4E_chr18_19_RNAPolII_stats.csv"))
+
+# Display as kbl
+chr18_19_RNAPolII_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = FALSE)
+```
+
+
+```{r}
+# Visualize mnpn_ratio for chr 18 and 19 as beeswarm with 95% CI of median
+p_chr18_19_RNAPolII <- ggplot(chr18_19_RNAPolII_data_m, aes(x = chrom, y = mnpn_ratio, color = chrom)) +
+  theme_prism(base_size = 8, base_fontface = "plain", axis_text_angle = 0) +
+  scale_color_manual(values = chr_color) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.3, alpha = 0.5, cex = 1.5) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "MN:N RNAPolII pSer2"
+  ) +
+  scale_y_continuous(limits = c(0, 1.2), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("c18" = "Chr18", "c19" = "Chr19")) +
+  stat_pvalue_manual(chr18_19_RNAPolII_stats, 
+                     label = "p.signif", 
+                     label.size = 2.8, 
+                     tip.length = 0.01, 
+                     bracket.nudge.y = 0.1) +
+  geom_text(data = chr18_19_RNAPolII_data_m %>% group_by(chrom) %>% summarize(n = n()), aes(x = chrom, y = 0, label = n), color = "black", size = 1.5, vjust = -0.2)
+
+# Save plot
+ggsave(filename = file.path(output_dir, "FigureS4E_chr18_19_RNAPolII.svg"),
+       plot = p_chr18_19_RNAPolII,
+       width = 1.25,
+       height = 1.67,
+       units = "in",
+       dpi = 600)
+
+p_chr18_19_RNAPolII
+
+
+```
+
+
+# Figure S4F
+### MN integrity DRB chr 18 and 19
+Data: DRB_chr18-19_counts.csv
+Stats: DRB_chr_MN_integrity_pairwise_comparisons.csv
+DRB_chr_MN_integrity_GEE_estimates.csv
+```{r}
+# Load data ---
+df_drb_chr <- read_csv("data/DRB_chr18-19_counts.csv") %>%
+  mutate(Condition_chromosome = factor(Condition_chromosome, levels = c("DMSO_chr18", "DRB_chr18", "DMSO_chr19", "DRB_chr19"))) %>%
+  # Extract value after chr in Condition_chromosome to a new column "chromosome"
+  mutate(chromosome = sub(".*chr", "", Condition_chromosome))
+
+# Read in summary data
+summary_drb_chr <- read_csv("data/DRB_chr_MN_integrity_GEE_estimates.csv") %>%
+  # rename treatment column to Condition_chromosome
+  rename(Condition_chromosome = treatment) %>%
+  # Extract value after chr in Condition_chromosome to a new column "chromosome"
+  mutate(chromosome = sub(".*chr", "", Condition_chromosome)) %>%
+  mutate(Condition_chromosome = factor(Condition_chromosome, levels = c("DMSO_chr18", "DRB_chr18", "DMSO_chr19", "DRB_chr19")))
+              
+# Read in stats
+stats_drb_chr <- read_csv("data/DRB_chr_MN_integrity_pairwise_comparisons.csv") %>% filter(group1 == "DMSO_chr18" & group2 == "DRB_chr18"
+                         | group1 == "DMSO_chr19" & group2 == "DRB_chr19") %>%
+  mutate(y.position = c(0.8))  # Manually set y positions for p-value brackets
+
+stats_drb_chr
+```
+
+
+```{r}
+# Visualize data ---
+plot_drb_chr <- ggplot() +
+  geom_bar(data = summary_drb_chr, aes(x = Condition_chromosome, y = prob, fill = chromosome), stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_beeswarm(data = df_drb_chr, aes(x = Condition_chromosome, y = intact_total/total), alpha = 0.8, size = 1, color = "darkgray") +
+    geom_errorbar(data = summary_drb_chr, aes(x = Condition_chromosome, y = prob, ymin = prob - SE, ymax = prob + SE), width = 0.2, position = position_dodge(0.9), linewidth = 0.5) +
+  scale_fill_manual(values = chr_color) +
+  stat_pvalue_manual(stats_drb_chr, label = "p.signif",
+                     tip.length = 0.02, 
+                     label.size = 2.8) +
+  theme_prism(base_size = 8, base_fontface = "plain", axis_text_angle = 0) +
+  labs(title = "",
+       x = "",
+       y = "Intact proportion") +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+  scale_x_discrete(labels = c("DMSO_chr18" = "Ctrl\nChr18", "DRB_chr18" = "DRB\nChr18",
+                                      "DMSO_chr19" = "Ctrl\nChr19", "DRB_chr19" = "DRB\nChr19")) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0, 0)) +
+  geom_text(data = df_drb_chr%>%group_by(Condition_chromosome) %>% summarize(n = sum(total)), aes(x = Condition_chromosome, y = 0, label = n), size = 1.5, vjust = -0.3)
+
+# Save plot ---
+ggsave(filename = file.path(output_dir, "FigureS4F_MN_integrity_DRB_chr18_19.svg"),
+       plot = plot_drb_chr,
+       width = 1.75,
+       height = 1.67,
+       units = "in",
+       dpi = 600)
+
+plot_drb_chr
+```
+

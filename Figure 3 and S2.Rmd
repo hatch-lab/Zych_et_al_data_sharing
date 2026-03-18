@@ -1,0 +1,1431 @@
+---
+title: "Figure 3 and S2 rev"
+author: "Emily Hatch"
+date: "2025-10-31"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  cache = TRUE, 
+  echo = TRUE, 
+  warning = FALSE, 
+  message = FALSE, 
+  error = FALSE,
+  fig.width = 1.75,
+  fig.height = 1.67,
+  dpi = 600
+)
+```
+
+#### Load libraries
+```{r libraries}
+# Load required libraries ----
+library(tidyverse)
+library(rstatix)
+library(ggbeeswarm)
+library(ggpubr)
+library(ggprism)
+library(stringr)
+library(ggrastr)
+library(kableExtra)
+library(magick)
+library(here)
+library(readxl)
+library(effsize)
+library(scales)
+
+library(emmeans)
+library(multcomp)
+library(geepack)
+library(car)
+
+# Create output directory if needed
+if (!dir.exists("Figure 3 and S2")) {
+  dir.create("Figure 3 and S2")
+}
+
+# Set output directory to "Figure 3 and S2"
+output_dir <- here("Figure 3 and S2")
+
+# Statistical helper function - 95% CI median ----
+median_cl <- function(x, conf = 0.95, R = 1000) {
+  boot_medians <- replicate(R, median(sample(x, replace = TRUE)))
+  alpha <- (1 - conf) / 2
+  ci <- quantile(boot_medians, probs = c(alpha, 1 - alpha), na.rm = TRUE)
+  m <- median(x, na.rm = TRUE)
+  result <- data.frame(y = m, ymin = ci[1], ymax = ci[2])
+  return(result)
+}
+
+# Molly color schemes
+gap_color<-c("#F7B538","#7EA172","#084C61","#A4C695","#448FA3","#F7B538","#DA4167",  "#EC4E20") 
+chr_color_growth<- c("#A4C695","#A4C695","#448FA3", "#448FA3") #maroon, maroon,teal, teal
+chr_color<- c("#A4C695", "#448FA3", "#7EA172","#F7B538", "#084C61", "#EC4E20") #maroon, teal, green, yellow, navy, orange
+chr3_color<- c("#A4C695", "#EC4E20", "#448FA3","#F7B538", "#084C61", "#EC4E20") #maroon, teal, green, yellow, navy,orange
+bulk_rupt_drug<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+mn_nuc_color<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+nup_color<-c("#5E5E5E","#A4C695", "#448FA3","#A36D90","#454372")
+chr19_color<- c("#448FA3", "#448FA3")
+```
+
+# Figure 3C
+### Example of LEXY mean intensity traces
+Cell = 11_28 cell 6
+Corrected for bleaching
+Export and import curves imported from prism
+Data: 11_28_cell_6_raw_int.csv, 11_28_cell_6_exp_curve.csv, 11_28_cell_6_imp_curve.csv
+```{r}
+# Load data
+LEXY_6_raw <-read_csv("data/11_28_cell_6_raw_int.csv") %>%
+  mutate(time_m=time/60) %>%
+  filter(time <= 3720) %>%
+  filter(corr_mean_int > 0) %>%
+  mutate(nucleus = case_when(
+    nucleus == "p" ~ "Nuc",
+    nucleus == "m" ~ "MN"
+  )) %>%
+  mutate(nucleus = factor(nucleus, levels = c("Nuc", "MN")))
+
+LEXY_6_exp <- read_csv("data/11_28_cell_6_exp_curve.csv") %>%
+  mutate(time_m=time/60) %>%
+  mutate(nucleus = case_when(
+    nucleus == "p" ~ "Nuc",
+    nucleus == "m" ~ "MN"
+  )) %>%
+  mutate(nucleus = factor(nucleus, levels = c("Nuc", "MN")))
+
+LEXY_6_imp <- read_csv("data/11_28_cell_6_imp_curve.csv") %>%
+  mutate(time_m=time/60) %>%
+  mutate(nucleus = case_when(
+    nucleus == "p" ~ "Nuc",
+    nucleus == "m" ~ "MN"
+  )) %>%
+  mutate(nucleus = factor(nucleus, levels = c("Nuc", "MN")))
+
+# Create plot
+cell_6_plot <- ggplot() +
+  annotate("rect",
+           xmin = 5, xmax = 45,
+           ymin = 500, ymax = 2000,
+           fill = "lightblue", alpha = 0.2) +
+  # Raw data points
+  geom_point(
+    data = LEXY_6_raw,
+    aes(x = time_m, y = corr_mean_int, color = nucleus), 
+    alpha = 0.3, shape = 16, size = 1
+  ) +
+  # One-phase dissociation (export)
+  geom_line(
+    data = LEXY_6_exp,
+    aes(x = time_m, y = exp_curve, color = nucleus),
+    linewidth = 0.5
+  ) +
+  # One-phase association (import)
+  geom_line(
+    data = LEXY_6_imp,
+    aes(x = time_m, y = imp_curve, color = nucleus),
+    linewidth = 0.5
+  ) +
+  scale_color_manual(values = mn_nuc_color, guide = "none") +
+  scale_y_continuous(limit = c(500, 2000), expand = c(0,0)) +
+  labs(x = "Time (m)", y = "LEXY mean int. (au)") +
+  guides(color = guide_legend(override.aes = list(fill = NA))) +
+  theme_prism(base_size = 8, base_fontface = "plain", axis_text_angle = 0, base_line_size = 0.5) +
+  theme(legend.background = element_rect(fill = NA),
+        legend.text = element_text(size = 6), 
+        legend.position = c(0.85, 0.9),
+        legend.title = element_text(size = 0),
+        legend.key.size = unit(0.3, "cm"))
+
+# Save plot as .svg
+ggsave(
+  filename = file.path(output_dir, "Figure3C_LEXY_cell_6_plot.svg"),
+  plot = cell_6_plot,
+  units = "in",
+  height = 1.67,
+  width = 1.67,
+  dpi = 600
+)
+
+cell_6_plot
+```
+
+# Figure 3D
+### Initial export rate
+Data: LEXY_data_molly.xlsx
+```{r}
+lexy_data <-read_excel(here("data","LEXY_data_molly.xlsx")) %>%
+  mutate(Compartment = factor(Compartment, levels = c("N", "MN")))
+
+# Add MN:N ratios for initial_import_rate and linear_initial_export_rate_adj
+lexy_data <- lexy_data %>%
+  group_by(Date, Cell) %>%
+  mutate(initial_import_p = dplyr::first(initial_import_rate[Compartment == "N"]),
+         initial_export_p = dplyr::first(linear_initial_export_rate_adj[Compartment == "N"])) %>%
+        # compute ratios only for rows with nuclei == "m"
+  mutate(initial_import_rate_MN_N_ratio = if_else(Compartment == "MN", initial_import_rate / initial_import_p, NA_real_),
+         linear_initial_export_rate_adj_MN_N_ratio = if_else(Compartment == "MN", linear_initial_export_rate_adj / initial_export_p, NA_real_)
+        ) %>%
+      dplyr::select(-initial_import_p, -initial_export_p) %>%
+      ungroup()
+
+# Summarize initial_export_rate data by Compartment
+lexy_export_summary <- lexy_data %>%
+  group_by(Compartment) %>%
+  summarise(
+    median_initial_export_rate = median(linear_initial_export_rate_adj, na.rm = TRUE),
+    sd_initial_export_rate = sd(linear_initial_export_rate_adj, na.rm = TRUE),
+    n = n(),
+    se_initial_export_rate = sd_initial_export_rate / sqrt(n)
+  )
+
+# Save summary table as a CSV file
+write_csv(lexy_export_summary, file.path(output_dir, "Figure3D_lexy_export_summary.csv"))
+
+# Display as kbl
+lexy_export_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), 
+                full_width = F)
+
+```
+* Redo as paired test?
+```{r}
+# Statistical test: Wilcoxon test for initial_export_rate by Compartment
+lexy_export_stats <- wilcox_test(lexy_data, linear_initial_export_rate_adj ~ Compartment) %>%
+    add_significance() %>%
+    add_xy_position()
+
+# Write stats to CSV
+write_csv(lexy_export_stats, file.path(output_dir, "Figure3D_lexy_export_stats.csv"))
+
+# Display stats as kbl
+lexy_export_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), 
+                full_width = F)
+```
+
+
+```{r}
+# Visualize data as a beeswarm with p and n values on graph
+p_lexy_export <- ggplot(lexy_data, aes(x = Compartment, y = linear_initial_export_rate_adj, color = Compartment)) +
+  geom_beeswarm_rast(size = 0.4, alpha = 0.5, cex = 1.5) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  scale_color_manual(values = mn_nuc_color) +
+  stat_pvalue_manual(lexy_export_stats, label = "p.signif",
+                     tip.length = 0.01, label.size = 2.8,
+                     bracket.nudge.y = 2) +
+  scale_y_continuous(limits = c(5, -70), breaks = seq(0, -70, by = -10)) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  geom_text(data = lexy_export_summary, 
+            aes(x = Compartment, y = -70, label = n),
+            color = "black",
+            size = 1.5) +
+  labs(x = "", 
+       y = "Initial export rate (au/m)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+            plot.margin = unit(c(0.0, 0, 0, 0), "inches"))
+        
+# Save graph ---
+ggsave(filename = file.path(output_dir, "Figure3D_lexy_initial_export_rate.svg"),
+       plot = p_lexy_export,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_lexy_export
+```
+
+# Figure 3E
+### Effective export rate
+Data:LEXY_data_molly.xlsx
+```{r}
+# Visualize data as xy plot for initial_nuclear_intensity_mean_corrected versus linear_initial_export_rate_adj
+p_lexy_effective_export <- ggplot(lexy_data, aes(x = initial_nuclear_intensity_mean_corrected, y = linear_initial_export_rate_adj, color = Compartment)) +
+  geom_point(size = 0.5, alpha = 0.6) +
+  geom_smooth(method = "lm", se = FALSE, size = 0.2) +
+  scale_color_manual(values = mn_nuc_color) +
+  scale_x_continuous(limits = c(0, 40000), labels = label_scientific(digits = 1)) +
+  scale_y_continuous(limits = c(0, -80), breaks = seq(0, -80, by = -10)) +
+  labs(x = "Relative obj. int. (au)", 
+       y = "Initial export rate (au/m)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.background = element_rect(fill = NA),
+        legend.text=element_text(size=6), 
+        legend.position = c(0.85, 0.1),
+        legend.title=element_text(size=0),
+        legend.key.size = unit(0.1, "cm"),
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+# Add text under legend with "p = 0.008"
+  annotate("text", x = 37500, y = -70, label = "p = 0.008", size = 1.5, color = "black")
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "Figure3E_lexy_effective_export_rate.svg"),
+       plot = p_lexy_effective_export,
+       width = 1.75,
+       height = 1.67,
+       dpi = 600)
+
+p_lexy_effective_export
+```
+
+
+# Figure 3F
+### Initial import rate
+Data: LEXY_data_molly.xlsx
+```{r}
+lexy_import_data <- lexy_data %>%
+  filter(export_plateau_cytoplasm_intensity <= 20000) # Filter out high cyto intensity values as in Molly's analysis
+
+# Summarize initial_import_rate data by Compartment
+lexy_import_summary <- lexy_import_data %>%
+  group_by(Compartment) %>%
+  summarise(
+    median_initial_import_rate = median(initial_import_rate, na.rm = TRUE),
+    sd_initial_import_rate = sd(initial_import_rate, na.rm = TRUE),
+    n = n(),
+    se_initial_import_rate = sd_initial_import_rate / sqrt(n)
+  )
+
+# Save summary table as a CSV file
+write_csv(lexy_import_summary, file.path(output_dir, "Figure3F_lexy_import_summary.csv"))
+
+# Display as kbl
+lexy_import_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), 
+                full_width = F)
+```
+
+* Should do as a paired test, but need to associate MN and N from same cell
+```{r}
+# Statistical test: Wilcoxon test for initial_import_rate by Compartment
+lexy_import_stats <- wilcox_test(lexy_import_data, initial_import_rate ~ Compartment) %>%
+    add_significance() %>%
+    add_xy_position()
+
+# Write stats to CSV
+write_csv(lexy_import_stats, file.path(output_dir, "Figure3F_lexy_import_stats.csv"))
+
+# Display stats as kbl
+lexy_import_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), 
+                full_width = F)
+```
+
+```{r}
+# Visualize data as a beeswarm with p and n values on graph
+p_lexy_import <- ggplot(lexy_import_data, aes(x = Compartment, y = initial_import_rate, color = Compartment)) +
+  geom_beeswarm_rast(size = 0.4, alpha = 0.5, cex = 1.5) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  scale_color_manual(values = mn_nuc_color) +
+  stat_pvalue_manual(lexy_import_stats, label = "p.signif",
+                     tip.length = 0.01, label.size = 2.8,
+                     bracket.nudge.y = 2) +
+  scale_y_continuous(limits = c(0, 50), breaks = seq(0, 50, by = 10), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  geom_text(data = lexy_import_summary, 
+            aes(x = Compartment, y = 0, label = n),
+            color = "black",
+            size = 1.5,
+            vjust = -0.5) +
+  labs(x = "", 
+       y = "Initial import rate (au/m)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+            plot.margin = unit(c(0.05, 0, 0, 0), "inches"))
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "Figure3F_lexy_initial_import_rate.svg"),
+       plot = p_lexy_import,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_lexy_import
+```
+
+# Figure 3G
+### Effective import rate
+Data:LEXY_data_molly.xlsx
+```{r}
+# Visualize data as xy plot for export_plateau_cytoplasm_intensity versus initial_import_rate for each Compartment
+
+p_lexy_effective_import <- ggplot(lexy_import_data, aes(x = export_plateau_cytoplasm_intensity, y = initial_import_rate, color = Compartment)) +
+  geom_point(size = 0.5, alpha = 0.6) +
+  geom_smooth(method = "lm", se = FALSE, size = 0.2) +
+  scale_color_manual(values = mn_nuc_color) +
+  scale_y_continuous(limits = c(0, 50), breaks = seq(0, 50, by = 10), expand = c(0,0)) +
+  scale_x_continuous(labels = label_scientific(digits = 1)) +
+  labs(x = "Relative cyto. int. (au)", 
+       y = "Initial import rate (au/m)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.background = element_rect(fill = NA),
+        legend.text=element_text(size=6), 
+        legend.position = c(0.85, 0.1),
+        legend.title=element_text(size=0),
+        legend.key.size = unit(0.1, "cm"),
+        plot.margin = unit(c(0.05, 0.05, 0.05, 0.05), "inches")) +
+# Add text under legend with "p = ns"
+ annotate("text", x = 13500, y = 8, label = "p = ns", size = 1.5, color = "black")
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "Figure3G_lexy_effective_import_rate.svg"),
+       plot = p_lexy_effective_import,
+       width = 1.67,
+       height = 1.67,
+       dpi = 600)
+
+p_lexy_effective_import
+
+```
+
+# Figure S2A
+### Initial transport rates versus MN area
+Data: LEXY_data_molly.xlsx
+```{r}
+# Pivot table so that import and export rates are in one column
+lexy_data_long <- lexy_data %>%
+  pivot_longer(cols = c(initial_import_rate, linear_initial_export_rate_adj),
+               names_to = "Transport_Type",
+               values_to = "Initial_Transport_Rate") %>%
+  mutate(Transport_Type = case_when(
+        Transport_Type == "initial_import_rate" ~ "Import",
+        Transport_Type == "linear_initial_export_rate_adj" ~ "Export",
+        TRUE ~ Transport_Type
+        )) %>%
+  mutate(TransportType = factor(Transport_Type, levels = c("Import", "Export")))
+
+# Fit to linear model to get R-squared and p value for each Transport_Type
+lexy_lm_results <- lexy_data_long %>%
+  group_by(Transport_Type) %>%
+  do({
+    model <- lm(Initial_Transport_Rate ~ Initial_area_mean_um2, data = .)
+    summary_model <- summary(model)
+    data.frame(
+      R_squared = summary_model$r.squared,
+      p_value = coef(summary_model)[2, 4]
+    )
+  })
+
+# Save lm results to CSV
+write_csv(lexy_lm_results, file.path(output_dir, "FigureS2A_lexy_transport_rate_vs_area_lm_results.csv"))
+
+lexy_lm_results %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), 
+                full_width = F)
+```
+
+
+```{r}
+# Visualize data as xy plot for Initial_area_mean_um2 versus Initial_Transport_Rate for each Transport_Type
+
+p_lexy_transport_vs_area <- ggplot(lexy_data_long, aes(x = Initial_area_mean_um2, y = Initial_Transport_Rate, color = Transport_Type)) +
+  geom_point(size = 0.5, alpha = 0.6) +
+  geom_smooth(method = "lm", se = FALSE, size = 0.2) +
+  scale_color_manual(values = c("#4A9B8E", "#454372"), labels = c("Export", "Import")) +
+  #scale_y_continuous(limits = c(-50, 50), breaks = seq(-50, 50, by = 25)) +
+  scale_x_continuous(limits = c(0, 22), breaks = seq(0, 22, by = 5)) +
+  labs(x = "MN area (µm²)", 
+       y = "Initial transport rate (au/m)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.background = element_rect(fill = NA),
+        legend.text=element_text(size=5), 
+        legend.position = c(0.85, 0.07),
+        legend.key.size = unit(0.1, "cm"),
+        plot.margin = unit(c(0.1, 0.1, 0.1, 0.1), "inches")) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "black") +
+# Add text under legend with R-squared values from lexy_lm_results
+  annotate("text", x = 19, y = -45, 
+           label = paste0("Export: R² = ", round(lexy_lm_results$R_squared[lexy_lm_results$Transport_Type == "Export"], 2), 
+                          "\nImport: R² = ", round(lexy_lm_results$R_squared[lexy_lm_results$Transport_Type == "Import"], 2)),
+           size = 1.5, color = "black")
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "FigureS2A_lexy_transport_rate_vs_MN_area.svg"),
+       plot = p_lexy_transport_vs_area,
+       width = 1.67,
+       height = 1.67,
+       dpi = 600)
+
+p_lexy_transport_vs_area
+```
+
+# Figure S2B
+### influx rate raw values
+Data: GFP FRAP/FRAP_curve_fit_filtered.csv
+```{r}
+# Load data ---
+frap_data <- read_csv(here("data","FRAP_curve_fit_filtered.csv")) %>%
+  mutate(Object = factor(Object, levels = c("N", "MN")))
+
+# Summarize initial rate data by object
+frap_initial_rate_summary <- frap_data %>%
+  group_by(Object) %>%
+  summarise(
+    n = n(),
+    initial_rate_median = median(Initial_Rate),
+    initial_rate_sd = sd(Initial_Rate)
+  )
+
+# Write summary table to CSV
+write_csv(frap_initial_rate_summary, file.path(output_dir, "FigureS2B_frap_initial_rate_summary.csv"))
+
+# Display summary table as kable
+frap_initial_rate_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+
+```{r}
+# Statistical test: Wilcoxon test for Initial_Rate by Object
+frap_initial_rate_stats <- wilcox_test(frap_data, 
+                                       Initial_Rate ~ Object,
+                                        paired = TRUE,
+                                        exact = TRUE) %>%
+    add_significance() %>%
+    add_xy_position()
+
+# Write stats to CSV
+write_csv(frap_initial_rate_stats, file.path(output_dir, "FigureS2B_frap_initial_rate_stats.csv"))
+
+# Display stats as kbl
+frap_initial_rate_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+```{r}
+# Visualize Initial_Rate data as a beeswarm with p and n values on graph
+p_FRAP <- ggplot(frap_data, aes(x = Object, y = Initial_Rate, color = Object)) +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  scale_color_manual(values = bulk_rupt_drug) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.6, alpha = 0.5, cex = 2) +
+  stat_summary(fun.data = median_cl, size = 0.25, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "Initial influx rate (au/s)"
+  ) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  scale_y_continuous(limits = c(0, 2.2), expand = c(0, 0)) +
+  geom_text(data = frap_initial_rate_summary, 
+            aes(x = Object, y = 0, label = n),
+            color = "black",
+            size = 1.5,
+            vjust = -0.5) +
+  stat_pvalue_manual(frap_initial_rate_stats, label = "p.signif", label.size = 2.8, tip.length = 0.01, bracket.nudge.y = 0.1)
+
+# Save graph ---
+ggsave(plot = p_FRAP, 
+       filename = file.path(output_dir, "FigureS2B_FRAP_initial_rate_values.svg"), 
+                            width = 1.25, height = 1.67, units = "in", dpi = 600)
+
+p_FRAP
+```
+
+# Figure S2C
+### 2xRFP-Cyto nuc vs MN
+Data: 071525 pooled GFP-NES analysis_final.csv
+```{r}
+# Load data
+df_2xRFP_cyto <- read_csv("data/071525 pooled GFP-NES analysis_final.csv") %>%
+  filter(object %in% c("MN_1", "N", "MN_2", "MN_3"),
+         is.finite(RFP_NtoC)) %>%
+  mutate(object = dplyr::recode(object, "MN_1" = "MN", "MN_2" = "MN", "MN_3" = "MN")) %>%
+  mutate(object = factor(object, levels = c("N", "MN")))
+
+# Summarize RFP_NtoC values for MN and N
+df_2xRFP_cyto_summary <- df_2xRFP_cyto %>%
+  group_by(object) %>%
+  summarise(n = n(), 
+            RFP_NtoC_median = median(RFP_NtoC), 
+            RFP_NtoC_sd = sd(RFP_NtoC))
+
+# Write summary table to CSV
+write_csv(df_2xRFP_cyto_summary, file.path(output_dir, "FigureS2C_2xRFP_Cyto_summary.csv"))
+
+# Display summary table as kable
+df_2xRFP_cyto_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+```{r}
+# Statistical significance of difference between N and MN 2xRFP-Cyto values using wilcox test.
+stat_test_2xRFP_cyto <- df_2xRFP_cyto %>%
+  wilcox_test(RFP_NtoC ~ object) %>%
+  add_significance("p") %>%
+  add_xy_position()
+
+# Write stats to CSV
+write_csv(stat_test_2xRFP_cyto, file.path(output_dir,"FigureS2C_2xRFP_Cyto_stat_test.csv"))
+
+# Display stats as kbl
+stat_test_2xRFP_cyto %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+```{r}
+# Visualize 2xRFP-Cyto values as a beeswarm plot with median and 95% CI
+p_2xRFP_cyto <- ggplot(df_2xRFP_cyto, aes(x = object, y = RFP_NtoC, color = object)) +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  scale_color_manual(values = bulk_rupt_drug) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.05, 0, 0, 0.05), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 2) +
+  stat_summary(fun.data = median_cl, size = 0.25, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "2xRFP-Cyto Obj:Cyto ratio"
+  ) +
+  scale_y_continuous(limits = c(0, 1.65), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  stat_pvalue_manual(stat_test_2xRFP_cyto, label = "p.signif", step.increase = 0.1, label.size = 2.8, tip.length = 0.01, bracket.nudge.y = 0.1) +
+  geom_text(data = df_2xRFP_cyto_summary, aes(x = object, y = 0, label = n), vjust = -0.5, color = "black", size = 1.5)
+
+# Save graph ---
+ggsave(plot = p_2xRFP_cyto, 
+       filename = file.path(output_dir, "FigureS2C_2xRFP-Cyto_int.svg"), 
+                            width = 1.25, height = 1.67, units = "in", dpi = 600)
+
+p_2xRFP_cyto
+```
+
+
+# Figure S2D
+### Importin B in nuc vs MN
+Data: importin_beta_mn_quant.csv
+```{r}
+# Load data
+importin_beta_data <- read_csv(here("data","importin_beta_mn_quant.csv")) %>%
+  #split region into Object and Region columns by sep"_"
+  separate(region, into = c("Object", "Region"), sep = "_") %>%
+  #filter for rim region values
+  filter(Region == "rim") %>%
+  # generate unique cell value for ratios
+  mutate(Cell_ID = paste(rep, cell, sep = "_")) %>%
+  mutate(Object = ifelse(Object == "p", "N", "MN")) %>%
+  # Filter out objects with mean > 55 (outliers)
+  filter(mean < 55) %>%
+  mutate(Object = factor(Object, levels = c("N", "MN")))
+
+# Summarize importin beta rim intensity by Object and rep
+importin_beta_summary <- importin_beta_data %>%
+  group_by(Object, rep) %>%
+  summarise(
+    n = n(),
+    rim_intensity_median = median(mean),
+    rim_intensity_sd = sd(mean)
+  )
+
+# Write summary table to CSV
+write_csv(importin_beta_summary, file.path(output_dir, "FigureS2D_importin_beta_rim_intensity_summary.csv"))
+
+# Display summary table as kable
+importin_beta_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+```{r}
+# Normalize importin beta rim intensity by Object to median of N for each rep
+importin_beta_data <- importin_beta_data %>%
+  group_by(rep) %>%
+  mutate(median_N = median(mean[Object == "N"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(normalized_mean = mean / median_N)
+
+# Summarize normalized importin beta rim intensity by Object
+importin_beta_normalized_summary <- importin_beta_data %>%
+  group_by(Object) %>%
+  summarise(
+    n = n(),
+    normalized_rim_intensity_median = median(normalized_mean),
+    normalized_rim_intensity_sd = sd(normalized_mean)
+  )
+
+# Write normalized summary table to CSV
+write_csv(importin_beta_normalized_summary, file.path(output_dir, "FigureS2D_importin_beta_rim_intensity_normalized_summary.csv"))
+
+# Display normalized summary table as kable
+importin_beta_normalized_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+
+```{r}
+# Statistical test: Wilcoxon test for normalized rim intensity by Object
+importin_beta_stats <- wilcox_test(importin_beta_data, normalized_mean ~ Object) %>%
+    add_significance() %>%
+    add_xy_position()
+
+# Write stats to CSV
+write_csv(importin_beta_stats, file.path(output_dir, "FigureS2D_importin_beta_rim_intensity_stats.csv"))
+
+# Display stats as kbl
+importin_beta_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Visualize normalized importin beta rim intensity data as a beeswarm with p and n values on graph
+
+p_importin_beta <- ggplot(importin_beta_data, aes(x = Object, y = normalized_mean, color = Object)) +
+  geom_beeswarm_rast(size = 0.3, alpha = 0.2, cex = 2) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  scale_color_manual(values = bulk_rupt_drug) +
+  stat_pvalue_manual(importin_beta_stats, label = "p.signif",
+                     tip.length = 0.01, size = 2,
+                     bracket.nudge.y = 0.1) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  scale_y_continuous(limits = c(0, 3.1), expand = c(0,0)) +
+  geom_text(data = importin_beta_normalized_summary, 
+            aes(x = Object, y = 0, label = n),
+            color = "black",
+            size = 1.5,
+            vjust = -0.5) +
+  labs(x = "", 
+       y = "Norm. Importin β rim mean int. (au)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+            plot.margin = unit(c(0.05, 0, 0, 0.05), "inches"))
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "FigureS2D_norm_importin_beta_rim_int.svg"),
+       plot = p_importin_beta,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_importin_beta
+
+```
+# Figure 3I
+### 2xGFP-NES nuc vs MN
+Data: 2xGFP-NES and RFP-Cyto/071525 pooled GFP-NES analysis_final.csv
+```{r}
+# Load data 
+df_2xRFP_luc_RFP_cyto <- read_csv("data/071525 pooled GFP-NES analysis_final.csv") %>%
+filter(object %in% c("MN_1", "N", "MN_2", "MN_3"),
+         is.finite(RFP_NtoC)) %>%
+  mutate(object = dplyr::recode(object, "MN_1" = "MN", "MN_2" = "MN", "MN_3" = "MN")) %>%
+  mutate(object = factor(object, levels = c("N", "MN")))
+
+# Summarize GFP_NES data by object
+df_2xGFP_NES_summary <- df_2xRFP_luc_RFP_cyto %>%
+  group_by(object) %>%
+  summarise(n = n(), GFP_NtoC_median = median(GFP_NtoC), GFP_NtoC_sd = sd(GFP_NtoC)) %>%
+  mutate(GFP_NtoC_sem = GFP_NtoC_sd/sqrt(n)) %>%
+  mutate(GFP_NtoC_ci_lower = GFP_NtoC_median - qt(1-0.05/2, n-1)*GFP_NtoC_sem) %>%
+  mutate(GFP_NtoC_ci_upper = GFP_NtoC_median + qt(1-0.05/2, n-1)*GFP_NtoC_sem)
+
+# Write summary table to CSV
+write_csv(df_2xGFP_NES_summary, file.path(output_dir, "Figure3I_2xGFP_NES_summary.csv"))
+
+# Display summary table as kable
+df_2xGFP_NES_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+```{r}
+# Statistical significance of difference between N and MN 2xGFP-NES values using wilcox test.
+stat_test_2xGFP_NES <- df_2xRFP_luc_RFP_cyto %>%
+  wilcox_test(GFP_NtoC ~ object) %>%
+  add_significance("p") %>%
+  add_xy_position()
+
+# Write stats to CSV
+write_csv(stat_test_2xGFP_NES, file.path(output_dir,"Figure3I_2xGFP_NES_stat_test.csv"))
+
+# Display stats as kbl
+stat_test_2xGFP_NES %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+```{r}
+# Visualize 2xGFP-NES values as a beeswarm plot with median and 95% CI
+p_2xGFP_NES <- ggplot(df_2xRFP_luc_RFP_cyto, aes(x = object, y = GFP_NtoC, color = object)) +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  scale_color_manual(values = bulk_rupt_drug) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0.05), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 1.5) +
+  stat_summary(fun.data = median_cl, size = 0.25, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "2xGFP-NES Obj:Cyto ratio"
+  ) +
+  scale_y_continuous(limits = c(0, 1), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  stat_pvalue_manual(stat_test_2xGFP_NES, label = "p.signif", step.increase = 0.1, label.size = 2.8, tip.length = 0.01, y.position = 0.9) +
+  geom_text(data = df_2xGFP_NES_summary, aes(x = object, y = 0, label = n), vjust = -0.5, color = "black", size = 1.5)
+
+# Save graph ---
+ggsave(plot = p_2xGFP_NES, 
+       filename = file.path(output_dir, "Figure3I_2xGFP-NES_int.svg"), 
+      width = 1.25, height = 1.67, units = "in", dpi = 600)
+
+p_2xGFP_NES
+```
+
+# Figure 3J
+### 2xRFP-NLS nuc vs MN
+Data:Pooled GFP-NES RFP-NLS analysis.csv'
+```{r}
+# Load data and filter for 2xRFP-NLS channel and finite ObjToC values
+df_2xRFP <- read_csv("data/Pooled GFP-NES RFP-NLS analysis.csv") %>%
+  filter(Channel == "RFP-NLS",
+         is.finite(ObjToC))%>%
+# Set object to factor
+  mutate(object = factor(object, levels = c("N", "MN")))
+
+# Summarize MN and N RFP-NLS background subtracted mean values by date
+df_2xRFP_summary <- df_2xRFP %>%
+  group_by(object, Date) %>%
+  summarise(n = n(), RFP_median = median(Bkgdsub), RFP_sd = sd(Bkgdsub))
+
+# Write summary table to CSV
+write_csv(df_2xRFP_summary, file.path(output_dir, "Figure3J_2xRFP_NLS_summary.csv"))
+
+# Display summary table as kable
+df_2xRFP_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Normalize RFP intensity to median of N for each date
+df_2xRFP <- df_2xRFP %>%
+  group_by(Date) %>%
+  mutate(median_N = median(Bkgdsub[object == "N"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(normalized_Bkgdsub = Bkgdsub / median_N)
+
+# Summarize normalized RFP intensity by object
+df_2xRFP_normalized_summary <- df_2xRFP %>%
+  group_by(object) %>%
+  summarise(n = n(), normalized_RFP_median = median(normalized_Bkgdsub), normalized_RFP_sd = sd(normalized_Bkgdsub))
+
+# Write normalized summary table to CSV
+write_csv(df_2xRFP_normalized_summary, file.path(output_dir, "Figure3J_2xRFP_NLS_normalized_summary.csv"))
+
+# Display normalized summary table as kable
+df_2xRFP_normalized_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+
+```{r}
+# Calculate statistical significance of difference between N and MN RFP normalized intensity using wilcox test.
+stat_test_2xRFP <- df_2xRFP %>%
+  wilcox_test(normalized_Bkgdsub ~ object,
+              exact = TRUE) %>%
+  add_significance("p") %>%
+  add_xy_position()
+
+# Write stats to CSV
+write_csv(stat_test_2xRFP, file.path(output_dir,"Figure3J_2xRFP_NLS_norm_stat_test.csv"))
+
+# Display stats as kbl
+stat_test_2xRFP %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+```{r}
+# Visualize RFP intensity as a beeswarm plot with median and 95% CI
+p_2xRFP <- ggplot(df_2xRFP, aes(x = object, y = normalized_Bkgdsub, color = object)) +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  scale_color_manual(values = bulk_rupt_drug) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.05, 0, 0, 0), "inches")
+  ) +
+  geom_beeswarm_rast(alpha = 0.3, size = 0.2, cex = 1.5) +
+  stat_summary(fun.data = median_cl, size = 0.25, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. 2xRFP-NLS mean int. (au)"
+  ) +
+  scale_y_continuous(limits = c(0, 4.3), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  stat_pvalue_manual(stat_test_2xRFP, label = "p.signif", step.increase = 0.1, label.size = 2.8, tip.length = 0.01, y.position = 4) +
+  geom_text(data = df_2xRFP_normalized_summary, aes(x = object, y = 0, label = n), vjust = -0.5, color = "black", size = 1.5)
+
+# Save graph ---
+ggsave(plot = p_2xRFP, 
+       filename = file.path(output_dir, "Figure3J_2xRFP-NLS_norm_int.svg"), 
+                            width = 1.25, height = 1.67, units = "in", dpi = 600)
+
+p_2xRFP
+
+```
+
+
+# Figure S2E
+### NES-GFP-NLS RPE1 nuc vs MN
+Data: Bulk RPE-1 NES-GFP-NLS.xlsx
+```{r}
+# Load data ---
+nes_gfp_nls_data <- read_excel(here("data","Bulk RPE-1 NES-GFP-NLS.xlsx")) %>%
+  mutate(region = factor(region, levels = c("p", "m")))
+
+# Summarize NES-GFP-NLS data by region and date
+nes_gfp_nls_summary <- nes_gfp_nls_data %>%
+  group_by(region, Rep) %>%
+  summarise(
+    n = n(),
+    GFP_NES_NLS_median = median(mean),
+    GFP_NES_NLS_sd = sd(mean)
+  )
+  
+# Write summary table to CSV
+write_csv(nes_gfp_nls_summary, file.path(output_dir, "FigureS2E_NES_GFP_NLS_summary.csv"))
+
+# Display summary table as kable
+nes_gfp_nls_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+```{r}
+# Normalize data to median of p region for each Rep
+nes_gfp_nls_data <- nes_gfp_nls_data %>%
+  group_by(Rep) %>%
+  mutate(median_p = median(mean[region == "p"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(normalized_mean = mean / median_p)
+
+# Summary by region
+nes_gfp_nls_normalized_summary <- nes_gfp_nls_data %>%
+  group_by(region) %>%
+  summarise(
+    n = n(),
+    normalized_mean_median = median(normalized_mean),
+    normalized_mean_sd = sd(normalized_mean)
+  )
+
+# Write normalized summary table to CSV
+write_csv(nes_gfp_nls_normalized_summary, file.path(output_dir, "FigureS2E_NES_GFP_NLS_normalized_summary.csv"))
+
+# Display normalized summary table as kable
+nes_gfp_nls_normalized_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Statistical test: Wilcoxon test for normalized_mean by region
+nes_gfp_nls_stats <- wilcox_test(nes_gfp_nls_data, normalized_mean ~ region) %>%
+    add_significance() %>%
+    add_xy_position()
+
+# Write stats to CSV
+write_csv(nes_gfp_nls_stats, file.path(output_dir, "FigureS2E_NES_GFP_NLS_stats.csv"))
+
+# Display stats as kbl
+nes_gfp_nls_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Visualize normalized data as a beeswarm with p and n values on graph
+p_nes_gfp_nls <- ggplot(nes_gfp_nls_data, aes(x = region, y = normalized_mean, color = region)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 1.5) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  scale_color_manual(values = mn_nuc_color) +
+  stat_pvalue_manual(nes_gfp_nls_stats, label = "p.signif",
+                     tip.length = 0.01, label.size = 2.8,
+                     bracket.nudge.y = 0.2) +
+  scale_y_continuous(limits = c(0, 11), breaks = seq(0, 10, by = 2.5), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  geom_text(data = nes_gfp_nls_normalized_summary, 
+            aes(x = region, y = 0, label = n),
+            color = "black",
+            size = 1.5,
+            vjust = -0.5) +
+  labs(x = "", 
+       y = "Norm. NES-GFP-NLS mean int.") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+            plot.margin = unit(c(0.05, 0, 0, 0.05), "inches"))
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "FigureS2E_nes_gfp_nls_normalized_values.svg"),
+       plot = p_nes_gfp_nls,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_nes_gfp_nls
+```
+# Figure S2F
+### NES-GFP-NLS U2OS nuc vs MN
+Data: Bulk U20S nes_gfp_nls data.xlsx
+```{r}
+# Load data ---
+nes_gfp_nls_u2os_data <- read_excel(here("data","Bulk U20S nes_gfp_nls data.xlsx")) %>%
+  mutate(region = factor(region, levels = c("p", "m"))) %>%
+  filter(mean < 20000)
+
+# Summarize NES-GFP-NLS data by region and date
+nes_gfp_nls_u2os_summary <- nes_gfp_nls_u2os_data %>%
+  group_by(region, Rep) %>%
+  summarise(
+    n = n(),
+    GFP_NES_NLS_median = median(mean),
+    GFP_NES_NLS_sd = sd(mean)
+  )
+
+# Write summary table to CSV
+write_csv(nes_gfp_nls_u2os_summary, file.path(output_dir, "FigureS3F_NES_GFP_NLS_U2OS_summary.csv"))
+
+# Display summary table as kable
+nes_gfp_nls_u2os_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+```{r}
+# Normalize data to median of p region for each Rep
+nes_gfp_nls_u2os_data <- nes_gfp_nls_u2os_data %>%
+  group_by(Rep) %>%
+  mutate(median_p = median(mean[region == "p"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(normalized_mean = mean / median_p)
+
+# Summary by region
+nes_gfp_nls_u2os_normalized_summary <- nes_gfp_nls_u2os_data %>%
+  group_by(region) %>%
+  summarise(
+    n = n(),
+    normalized_mean_median = median(normalized_mean),
+    normalized_mean_sd = sd(normalized_mean)
+  )
+
+# Write normalized summary table to CSV
+write_csv(nes_gfp_nls_u2os_normalized_summary, file.path(output_dir, "FigureS2F_NES_GFP_NLS_U2OS_normalized_summary.csv"))
+
+# Display normalized summary table as kable
+nes_gfp_nls_u2os_normalized_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+```{r}
+# Statistical test: Wilcoxon test for normalized_mean by region
+nes_gfp_nls_u2os_stats <- wilcox_test(nes_gfp_nls_u2os_data, normalized_mean ~ region) %>%
+    add_significance() %>%
+    add_xy_position()
+
+# Write stats to CSV
+write_csv(nes_gfp_nls_u2os_stats, file.path(output_dir, "FigureS2F_NES_GFP_NLS_U2OS_stats.csv"))
+
+# Display stats as kbl
+nes_gfp_nls_u2os_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+```{r}
+# Visualize normalized data as a beeswarm with p and n values on graph
+p_nes_gfp_nls_u2os <- ggplot(nes_gfp_nls_u2os_data, aes(x = region, y = normalized_mean, color = region)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 1) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  scale_color_manual(values = mn_nuc_color) +
+  stat_pvalue_manual(nes_gfp_nls_u2os_stats, label = "p.signif",
+                     tip.length = 0.01, label.size = 2.8,
+                     bracket.nudge.y = 0.2) +
+  scale_y_continuous(limits = c(0, 55), breaks = seq(0, 50, by = 10), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  geom_text(data = nes_gfp_nls_u2os_normalized_summary, 
+            aes(x = region, y = 0, label = n),
+            color = "black",
+            size = 1.5,
+            vjust = 1.2) +
+  labs(x = "", 
+       y = "Norm. NES-GFP-NLS mean int.") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+            plot.margin = unit(c(0.05, 0, 0, 0.05), "inches"))
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "FigureS2F_nes_gfp_nls_u2os_normalized_values.svg"),
+       plot = p_nes_gfp_nls_u2os,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_nes_gfp_nls_u2os
+```
+
+# Figure S2G
+### NES-GFP-NLS MN intensity over time
+Data: nes_gfp_nls_example_20x_s3_c1_mitosis.xlsx
+
+```{r}
+# Load data ---
+nes_gfp_nls_timecourse <- read_excel(here("data","nes_gfp_nls_example_20x_s3_c1_mitosis.xlsx")) %>%
+  mutate(Compartment = factor(Compartment, levels = c("N", "MN1", "MN2")))
+
+# Visualize NES-GFP-NLS intensity over time for N and MN using geom_point and geom_smooth
+p_nes_gfp_nls_timecourse <- ggplot(nes_gfp_nls_timecourse, aes(x = Time_min, y = Int_median, color = Compartment)) +
+  geom_point(size = 0.5, alpha = 0.6) +
+  geom_smooth(method = "loess", se = FALSE, size = 0.3, linewidth = 0.5) +
+  scale_color_manual(values = c("#5E5E5E", "#4A9B8E", "#454372"), labels = c("Nuc", "MN-out", "MN-in")) +
+  labs(x = "Time (m)", 
+       y = "NES-GFP-NLS mean int. (au)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.background = element_rect(fill = NA),
+        legend.text=element_text(size=6), 
+        legend.position = c(0.2, 0.9),
+        legend.title=element_text(size=0),
+        legend.key.size = unit(0.1, "cm"),
+        plot.margin = unit(c(0.05, 0.05, 0.05, 0.05), "inches"))
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "FigureS2G_nes_gfp_nls_mitosis_timecourse.svg"),
+       plot = p_nes_gfp_nls_timecourse,
+       width = 2,
+       height = 1.67,
+       dpi = 600)
+
+p_nes_gfp_nls_timecourse
+```
+
+
+# Figure 3L
+### Nuclear area in leptomycin B
+Data: LeptB_nuc_areas_bulk.xlsx
+```{r}
+# Load data ---
+area_lb_bulk <- read_excel(here("data","LeptB_nuc_areas_bulk.xlsx")) %>%
+  mutate(treat = factor(treat, levels = c("neg5", "leptb5")))
+
+area_nuc_lb_bulk <- area_lb_bulk %>%
+  filter(nuc == "p")
+
+# Summarize nuclear area data by treat
+area_nuc_lb_bulk_summary <- area_nuc_lb_bulk %>%
+  group_by(treat) %>%
+  summarise(
+    n = n(),
+    area_median = median(area_um),
+    area_sd = sd(area_um)
+  )
+
+# Write summary table to CSV
+write_csv(area_nuc_lb_bulk_summary, file.path(output_dir, "Figure_3L_nuc_area_leptomycinB_summary.csv"))
+
+# Display summary table as kable
+area_nuc_lb_bulk_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Statistical test: Wilcoxon test for area_um by treat
+area_nuc_lb_bulk_stats <- wilcox_test(area_nuc_lb_bulk, area_um ~ treat) %>%
+    add_significance() %>%
+    add_xy_position()
+
+# Write stats to CSV
+write_csv(area_nuc_lb_bulk_stats, file.path(output_dir, "Figure_3L_nuc_area_leptomycinB_stats.csv"))
+
+# Display stats as kbl
+area_nuc_lb_bulk_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+```{r}
+# Visualize nuclear area data as a beeswarm with p and n values on graph
+p_nuc_area_leptomycinB <- ggplot(area_nuc_lb_bulk, aes(x = treat, y = area_um, color = treat)) +
+  geom_beeswarm(size = 0.2, alpha = 0.2, cex = 1) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  scale_color_manual(values = c("#5E5E5E", "#5E5E5E")) +
+  stat_pvalue_manual(area_nuc_lb_bulk_stats, label = "p.signif",
+                     tip.length = 0.01, size = 2,
+                     bracket.nudge.y = 5) +
+  scale_y_continuous(limits = c(0, 600), breaks = seq(0, 600, by = 100), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Ctrl", "LeptB")) +
+  geom_text(data = area_nuc_lb_bulk_summary, 
+            aes(x = treat, y = 0, label = n),
+            color = "black",
+            size = 1.5,
+            vjust = -0.5) +
+  labs(x = "", 
+       y = "Nuclear area (µm²)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+            plot.margin = unit(c(0.05, 0, 0, 0), "inches"))
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "Figure_3L_nuc_area_leptomycinB.svg"),
+       plot = p_nuc_area_leptomycinB,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_nuc_area_leptomycinB
+
+```
+
+
+# Figure 3L con't
+### MN area in leptomycin B
+Data: LeptB_nuc_areas_bulk.xlsx
+
+```{r}
+# Load data ---
+area_lb_bulk <- read_excel(here("data","LeptB_nuc_areas_bulk.xlsx")) %>%
+  mutate(treat = factor(treat, levels = c("neg5", "leptb5")))
+
+area_mn_lb_bulk <- area_lb_bulk %>%
+  filter(nuc == "m")
+
+# Summarize MN area data by treat
+area_mn_lb_bulk_summary <- area_mn_lb_bulk %>%
+  group_by(treat) %>%
+  summarise(
+    n = n(),
+    area_median = median(area_um),
+    area_sd = sd(area_um)
+  )
+
+# Write summary table to CSV
+write_csv(area_mn_lb_bulk_summary, file.path(output_dir, "Figure3L_mn_area_leptomycinB_summary.csv"))
+
+# Display summary table as kable
+area_mn_lb_bulk_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+
+```{r}
+# Statistical test: Wilcoxon test for area_um by treat
+area_mn_lb_bulk_stats <- wilcox_test(area_mn_lb_bulk, area_um ~ treat) %>%
+    add_significance() %>%
+    add_xy_position()
+
+# Write stats to CSV
+write_csv(area_mn_lb_bulk_stats, file.path(output_dir, "Figure3L_mn_area_leptomycinB_stats.csv"))
+
+# Display stats as kbl
+area_mn_lb_bulk_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Visualize MN area data as a beeswarm with p and n values on graph
+p_mn_area_leptomycinB <- ggplot(area_mn_lb_bulk, aes(x = treat, y = area_um, color = treat)) +
+  geom_beeswarm(size = 0.2, alpha = 0.3, cex = 1) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  scale_color_manual(values = c("#4A9B8E", "#4A9B8E")) +
+  stat_pvalue_manual(area_mn_lb_bulk_stats, label = "p.signif",
+                     tip.length = 0.01, size = 2,
+                     bracket.nudge.y = 5) +
+  scale_y_continuous(limits = c(0, 50), breaks = seq(0, 50, by = 10), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Ctrl", "LeptB")) +
+  geom_text(data = area_mn_lb_bulk_summary, 
+            aes(x = treat, y = 0, label = n),
+            color = "black",
+            size = 1.5,
+            vjust = -0.5) +
+  labs(x = "", 
+       y = "MN area (µm²)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+            plot.margin = unit(c(0.05, 0, 0, 0), "inches"))
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "Figure3L_mn_area_leptomycinB.svg"),
+       plot = p_mn_area_leptomycinB,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_mn_area_leptomycinB
+```
+
+```{r}
+# Calculate effect size of pairwise comparisons of leptb5_p vs neg5_p and leptb5_m vs neg5_m
+
+effsize_leptb5_p_vs_neg5_p <- cohen.d(
+  area_nuc_lb_bulk$area_um[area_nuc_lb_bulk$treat == "leptb5"],
+  area_nuc_lb_bulk$area_um[area_nuc_lb_bulk$treat == "neg5"]
+)
+effsize_leptb5_m_vs_neg5_m <- cohen.d(
+  area_mn_lb_bulk$area_um[area_mn_lb_bulk$treat == "leptb5"],
+  area_mn_lb_bulk$area_um[area_mn_lb_bulk$treat == "neg5"]
+)
+# Combine effect size values into a data frame
+effsize_summary <- data.frame(
+  Comparison = c("leptb5_p vs neg5_p", "leptb5_m vs neg5_m"),
+  Cohen_d = c(effsize_leptb5_p_vs_neg5_p$estimate, effsize_leptb5_m_vs_neg5_m$estimate),
+  Magnitude = c(effsize_leptb5_p_vs_neg5_p$magnitude, effsize_leptb5_m_vs_neg5_m$magnitude)
+)
+# Write effect size summary to CSV
+write_csv(effsize_summary, file.path(output_dir, "Figure3L_area_lb_bulk_effect_size_summary.csv"))
+
+# Display effect size summary as kbl
+effsize_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+
+# Figure 3M
+### MN integrity bulk LB
+Data: leptb_bulk.csv
+Stats: output_GEE/estimates_LeptB_bulk_GEE.csv
+"output_GEE/summary_LeptB_bulk_GEE.csv"
+```{r}
+# Load data ---
+leptb_bulk <- read_csv(here("data","leptb_bulk.csv")) %>%
+  mutate(Label = paste(condition, chromosome, sep = "_")) %>%
+  mutate(Label = factor(Label, levels = c("Control_bulk", "LeptB_bulk")))
+
+summary_leptb <- read_csv("data/output_GEE/estimates_LeptB_bulk_GEE.csv") %>%
+  mutate(Label = factor(Label, levels = c("Control_bulk", "LeptB_bulk")))
+
+stat_leptb <- read_csv("data/output_GEE/summary_LeptB_bulk_GEE.csv") %>%
+  mutate(y.position = 0.8) 
+
+# Create mixed bar and dot plot with bar = summary_leptb and dots = df_leptb, replicate values, y = prop_intact, x = Label
+
+p_leptb_MN_int <- ggplot() +
+  geom_bar(data = summary_leptb, aes(x = Label, y = prob, fill = Label), stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_beeswarm(data = leptb_bulk, aes(x = Label, y = prop_intact), alpha = 0.8, size = 1, color = "darkgray") +
+    geom_errorbar(data = summary_leptb, aes(x = Label, y = prob, ymin = prob - SE, ymax = prob + SE), width = 0.2, position = position_dodge(0.9), linewidth = 0.5) +
+  scale_fill_manual(values = bulk_rupt_drug) +
+  stat_pvalue_manual(stat_leptb, label = "p.signif",
+                     tip.length = 0.02, 
+                     label.size = 2.8,
+                     step.increase = 0.01) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  labs(title = "",
+       x = "",
+       y = "Intact proportion") +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+  scale_x_discrete(labels = c("Control_bulk" = "Ctrl", "LeptB_bulk" = "LeptB")) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0, 0)) +
+  geom_text(data = leptb_bulk%>%group_by(Label) %>% summarize(n = sum(total)), aes(x = Label, y = 0, label = n), size = 1.5, vjust = -0.3)
+
+# Save graph ---
+ggsave(filename = file.path(output_dir, "Figure3M_leptb_MN_integrity.svg"),
+       plot = p_leptb_MN_int,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_leptb_MN_int
+```
+
+
+
+```{r}
+
+```
+

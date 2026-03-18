@@ -1,0 +1,1471 @@
+---
+title: "Figure 1 S1 rev1"
+author: "Emily Hatch"
+date: "2026-02-02"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  cache = TRUE, 
+  echo = TRUE, 
+  warning = FALSE, 
+  message = FALSE, 
+  error = FALSE,
+  fig.width = 1.75,
+  fig.height = 1.67,
+  dpi = 600
+)
+```
+
+#### Load libraries
+```{r libraries}
+# Load required libraries ----
+library(tidyverse)
+library(rstatix)
+library(ggbeeswarm)
+library(ggpubr)
+library(ggprism)
+library(stringr)
+library(ggrastr)
+library(kableExtra)
+library(magick)
+library(here)
+library(readxl)
+
+library(emmeans)
+library(multcomp)
+library(geepack)
+library(car)
+
+library(purrr)
+library(broom)
+
+# Set output directory to "Figure 1 and S1"
+output_dir <- here("Figure 1 and S1")
+
+# Statistical helper function - 95% CI median ----
+median_cl <- function(x, conf = 0.95, R = 1000) {
+  boot_medians <- replicate(R, median(sample(x, replace = TRUE)))
+  alpha <- (1 - conf) / 2
+  ci <- quantile(boot_medians, probs = c(alpha, 1 - alpha), na.rm = TRUE)
+  m <- median(x, na.rm = TRUE)
+  result <- data.frame(y = m, ymin = ci[1], ymax = ci[2])
+  return(result)
+}
+
+# Molly color schemes
+gap_color<-c("#F7B538","#7EA172","#084C61","#A4C695","#448FA3","#F7B538","#DA4167",  "#EC4E20") 
+chr_color_growth<- c("#A4C695","#A4C695","#448FA3", "#448FA3") #maroon, maroon,teal, teal
+chr_color<- c("#A4C695", "#448FA3", "#7EA172","#F7B538", "#084C61", "#EC4E20") #maroon, teal, green, yellow, navy, orange
+chr3_color<- c("#A4C695", "#EC4E20", "#448FA3","#F7B538", "#084C61", "#EC4E20") #maroon, teal, green, yellow, navy,orange
+bulk_rupt_drug<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+mn_nuc_color<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+nup_color<-c("#5E5E5E","#A4C695", "#448FA3","#A36D90","#454372")
+chr19_color<- c("#448FA3", "#448FA3")
+```
+For all experiments: Summarize data (including n values), perform statistical tests, and visualize data
+
+# Figure 1A and S1A
+### Analysis of NL gaps versus MN area per chromosome
+Data: chr_mn_size_laminagap_summary.csv
+
+```{r}
+# Load data ----
+chr_gap_vol <- read_csv(here("data","chr_mn_size_laminagap_summary.csv")) %>%
+  # Remove data for chromosomes chr17 and chr11
+  #filter(!chromosome %in% c("chr17", "chr11")) %>%
+  mutate(df_yn = case_when(GapNumber > 0 ~ "Y",
+                           GapNumber == 0 ~ "N")) %>%
+  mutate(sample = paste(chromosome, df_yn, sep = "_"))%>%
+  mutate(sample = factor(sample, levels = c("chr1_N", "chr1_Y",
+                                      "chr11_N", "chr11_Y",
+                                      "chr17_N", "chr17_Y",
+                                      "chr18_N", "chr18_Y",
+                                      "chr19_N", "chr19_Y"))) %>%
+  mutate(chromosome = factor(chromosome, levels = c("chr1", "chr11", "chr17", "chr18", "chr19")))
+
+# Summarize by chromosome and df_yn----
+chr_gap_vol_summary <- chr_gap_vol %>%
+  group_by(sample) %>%
+  summarise(
+    n = n(),
+    mean_mn_vol = mean(MNVolume),
+    sd_mn_vol = sd(MNVolume)) %>%
+  ungroup()
+
+# Save summary table to output directory ----
+write_csv(chr_gap_vol_summary , 
+          file = file.path(output_dir, "Figure_1A_chr_gap_vol_summary.csv"))
+
+# Display summary table as kbl
+chr_gap_vol_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+
+```{r}
+# Statistical test: pairwise tests for MN area by chromosome and gap presence ----
+chr_gap_vol_ttest <- chr_gap_vol %>%
+  group_by(chromosome) %>%
+  pairwise_wilcox_test(
+    MNVolume ~ df_yn,
+    p.adjust.method = "BH"
+  ) %>%
+  add_significance("p") %>%
+  add_xy_position() %>%
+  mutate(xmin = c(1,3,5,7,9),
+         xmax = c(2,4,6,8,10))
+
+# Save statistical test results to output directory ----
+write_csv(chr_gap_vol_ttest, 
+          file = file.path(output_dir, "Figure_1A_chr_gap_vol_ttest.csv"))
+
+# Display statistical test results as kbl
+chr_gap_vol_ttest %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+
+```{r}
+# Test if MNVolume tends to be larger in MN with gaps across chromosomes
+# Convert Gap to numeric (0 = No gaps, 1 = Gaps present)
+
+chr_gap_vol$Gap_numeric <- ifelse(chr_gap_vol$df_yn == "Y", 1, 0)
+
+# Fit GEE model with chromosome as clustering variable
+# This accounts for correlation within chromosomes
+gee_model_chr_gap <- geeglm(MNVolume ~ Gap_numeric, 
+                    data = chr_gap_vol,
+                    id = chromosome,
+                    family = gaussian,
+                    corstr = "exchangeable")  # assumes equal correlation within chromosome
+
+# Display results
+cat("\n===== GEE MODEL RESULTS =====\n")
+print(summary(gee_model_chr_gap))
+
+# Extract key results
+gee_coef_chr_gap <- coef(summary(gee_model_chr_gap))
+gap_effect_chr_gap <- gee_coef_chr_gap["Gap_numeric", "Estimate"]
+gap_se_chr_gap <- gee_coef_chr_gap["Gap_numeric", "Std.err"]
+gap_pvalue_chr_gap <- gee_coef_chr_gap["Gap_numeric", "Pr(>|W|)"]
+
+cat("\n===== INTERPRETATION =====\n")
+cat(sprintf("Effect of gaps on MNVolume: %.3f (SE = %.3f)\n", gap_effect_chr_gap, gap_se_chr_gap))
+cat(sprintf("P-value: %.4f\n", gap_pvalue_chr_gap))
+if(gap_pvalue_chr_gap < 0.05) {
+  direction <- ifelse(gap_effect_chr_gap > 0, "LARGER", "SMALLER")
+  cat(sprintf("\nConclusion: MN with gaps have significantly %s volumes than MN without gaps (p = %.4f)\n", 
+              direction, gap_pvalue_chr_gap))
+  cat(sprintf("On average, MN with gaps differ by %.3f units in volume.\n", gap_effect_chr_gap))
+} else {
+  cat("\nConclusion: No significant difference in MNVolume between MN with and without gaps.\n")
+}
+```
+
+
+```{r}
+# Visualize MNVolume results by chromosome and df_yn with wilcox tests
+p_chr_gap_tteset <- ggplot(chr_gap_vol, aes(x = sample, y = MNVolume)) +
+  geom_beeswarm_rast(aes(color = chromosome), alpha = 0.3, size = 1.5) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  scale_y_continuous(limits = c(0, 20), expand = c(0, 0)) +
+  stat_pvalue_manual(
+    chr_gap_vol_ttest,
+    label = "p.adj.signif",
+    tip.length = 0.01,
+    label.size = 2.8 #,
+    #bracket.nudge.y = 5
+  ) +
+  labs(title = "",
+       x = "Gap number",
+       # add text symbols for um^3 to label
+       y = "MN volume (µm³)") +
+  # Add n values to graph
+  geom_text(
+    data = chr_gap_vol_summary,
+    aes(x = sample, y = 0, label = n),
+    position = position_dodge(width = 0.75),
+    size = 1.5,
+     vjust = -0.5
+  ) +
+  scale_x_discrete(labels = c("0\nChr 1", "≥1\nChr 1", "0\nChr 11", "≥1\nChr 11", "0\nChr 17", "≥1\nChr 17", "0\nChr 18", "≥1\nChr 18", "0\nChr 19", "≥1\nChr 19")) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+    plot.margin = unit(c(0.05, 0, 0, 0), "inches")) +
+  scale_color_manual(values = c("chr1" = "#F7B538", "chr11" = "#7EA172", "chr17" = "#084C61", "chr18" = "#A4C695", "chr19" = "#448FA3")) +
+  scale_fill_manual(values = c("chr1" = "#F7B538", "chr11" = "#7EA172", "chr17" = "#084C61", "chr18" = "#A4C695", "chr19" = "#448FA3"))
+
+ggsave(filename = file.path(output_dir, "Figure_S1A_chr_gap_tteset.svg"), 
+       plot = p_chr_gap_tteset, 
+       width = 4, height = 1.67, dpi = 600)
+
+print(p_chr_gap_tteset)
+```
+
+
+```{r}
+# ===== VISUALIZE GEE RESULTS =====
+
+# Get predicted mean values from GEE model
+chr_gap_vol$predicted_gee <- predict(gee_model_chr_gap)
+
+# Calculate mean predictions for each Gap level
+gee_means <- data.frame(
+  Gap = c("N", "Y"),
+  Gap_numeric = c(0, 1),
+  predicted_mean = c(coef(gee_model_chr_gap)["(Intercept)"],
+                     coef(gee_model_chr_gap)["(Intercept)"] + coef(gee_model_chr_gap)["Gap_numeric"])
+)
+
+chrom_means <- chr_gap_vol %>%
+  group_by(df_yn, chromosome) %>%
+  summarise(mean_vol = mean(MNVolume, na.rm = TRUE), .groups = "drop")
+
+# Make pvalue dataframe
+gap_pvalue_df <- data.frame(
+  group1 = "N",          # adjust to your df_yn levels, e.g., "No" and "Yes"
+  group2 = "Y",
+  y.position = 19,  # position above your max value
+  p.value = gap_pvalue_chr_gap
+) %>%
+  add_significance("p.value")
+
+p_chr_gap_gee <- ggplot(chr_gap_vol, aes(x = df_yn, y = MNVolume)) +
+  geom_beeswarm_rast(aes(color = chromosome), alpha = 0.3, size = 1.5) +
+  geom_line(data = chrom_means, aes(x = df_yn, y = mean_vol, group = chromosome), 
+            color = "gray70", alpha = 0.5) +
+  geom_point(data = chrom_means, aes(x = df_yn, y = mean_vol, fill = chromosome), 
+             shape = 21, size = 2) +
+  geom_line(data = gee_means, aes(x = Gap, y = predicted_mean, group = 1), 
+            color = "black", linewidth = 1) +
+  geom_point(data = gee_means, aes(x = Gap, y = predicted_mean), 
+             size = 1.5, shape = 23, fill = "#DA4167", color = "black", stroke = 0.25) +
+  stat_pvalue_manual(
+    gap_pvalue_df,
+    label = "p.value.signif",
+    tip.length = 0.01,
+    label.size = 2.8) +
+  scale_x_discrete(labels = c("N" = "0", "Y" = "≥1")) +
+  scale_y_continuous(limits = c(0, 20), expand = c(0,0)) +
+ labs(title = "",
+       x = "Gap number",
+      y = "MN volume (µm³)") +
+   theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.key.height = unit(0.6, "lines"), 
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+scale_color_manual(values = c("chr1" = "#F7B538", "chr11" = "#7EA172", "chr17" = "#084C61", "chr18" = "#A4C695", "chr19" = "#448FA3")) +
+scale_fill_manual(values = c("chr1" = "#F7B538", "chr11" = "#7EA172", "chr17" = "#084C61", "chr18" = "#A4C695", "chr19" = "#448FA3"))
+
+ggsave(filename = file.path(output_dir, "Figure_1A_chr_gap_gee.svg"), 
+       plot = p_chr_gap_gee, 
+       width = 2, height = 1.67, dpi = 600)
+
+print(p_chr_gap_gee)
+```
+
+# Figure 1B and S1B
+### MN growth in U2OS cells
+Data: mn_growth_data_fiji.csv
+
+```{r}
+# Load data ----
+mn_growth_u2os <- read_csv(here("data","mn_growth_data_fiji.csv")) %>%
+  mutate(mean_intensity = intden/area) %>%
+  filter(nuclei_number %in% c("mn5.1", "mn5.2", "pn5")) %>%
+  mutate(nuclei_number = factor(nuclei_number, levels = c("pn5", "mn5.1", "mn5.2")))
+
+# Safe nls fitting function that automatically omits NAs
+safe_nls_fit <- function(dat) {
+  # Remove rows with NA in relevant columns
+  dat_clean <- dat %>% drop_na(fold_change, minutes)
+  # If too few points, skip
+  if(nrow(dat_clean) < 4) return(NULL)
+  tryCatch(
+    nls(
+      fold_change ~ y0 + (plateau - y0) * (1 - exp(-k * minutes)),
+      data = dat_clean,
+      start = list(
+        y0 = min(dat_clean$fold_change, na.rm=TRUE),
+        plateau = max(dat_clean$fold_change, na.rm=TRUE),
+        k = 0.01
+      )
+    ),
+    error = function(e) NULL
+  )
+}
+
+# Workflow
+U2OS_fits <- mn_growth_u2os %>%
+  group_by(nuclei_number) %>%
+  nest() %>%
+  mutate(
+    fit = map(data, safe_nls_fit),
+    fit_ok = !map_lgl(fit, is.null),
+    params = map(fit, ~ if(!is.null(.x)) broom::tidy(.x) else NULL))
+
+# Extract and organize results
+param_table <- U2OS_fits %>%
+  filter(fit_ok) %>%
+  unnest(params) %>%
+  dplyr::select(nuclei_number, term, estimate) %>%
+  pivot_wider(names_from = term, values_from = estimate) %>%
+  mutate(
+    initial_rate = (plateau - y0) * k,
+    plateau_95_time = -log(0.05) / k
+  )
+
+write_csv(param_table, 
+          file = file.path(output_dir, "Figure_S1B_U2OS_mn_growth_nls_params.csv"))
+
+kbl(param_table) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+```{r}
+# Get confidence intervals for each fit
+extract_ci <- function(fit_obj) {
+  if (is.null(fit_obj)) return(tibble(term=NA, estimate=NA, conf.low=NA, conf.high=NA))
+  est <- broom::tidy(fit_obj)
+  ci <- tryCatch(as.data.frame(confint(fit_obj)), error = function(e) NULL)
+  if (!is.null(ci)) {
+    est$conf.low <- ci[est$term, 1]
+    est$conf.high <- ci[est$term, 2]
+  } else {
+    est$conf.low <- NA
+    est$conf.high <- NA
+  }
+  est
+}
+
+U2OS_fits_ci <- U2OS_fits %>%
+  filter(fit_ok) %>%
+  mutate(param_ci = map(fit, extract_ci)) %>%
+  unnest(param_ci) %>%
+  dplyr::select(nuclei_number, term, estimate, conf.low, conf.high) %>%
+  pivot_wider(
+    names_from = term,
+    values_from = c(estimate, conf.low, conf.high)
+  )
+
+# Calculate derived parameters with CIs using the confit bounds
+U2OS_fits_ci <- U2OS_fits_ci %>%
+  mutate(
+    initial_rate = (estimate_plateau - estimate_y0) * estimate_k,
+    initial_rate_conf.low = (conf.low_plateau - conf.high_y0) * conf.low_k,
+    initial_rate_conf.high = (conf.high_plateau - conf.low_y0) * conf.high_k,
+    plateau_95_time = -log(0.05) / estimate_k,
+    plateau_95_time_conf.low = -log(0.05) / conf.high_k,
+    plateau_95_time_conf.high = -log(0.05) / conf.low_k
+  ) %>%
+  dplyr::select(nuclei_number,
+                estimate_y0, conf.low_y0, conf.high_y0,
+                estimate_plateau, conf.low_plateau, conf.high_plateau,
+                estimate_k, conf.low_k, conf.high_k,
+                initial_rate, initial_rate_conf.low, initial_rate_conf.high,
+                plateau_95_time, plateau_95_time_conf.low, plateau_95_time_conf.high)
+
+write_csv(U2OS_fits_ci, 
+          file = file.path(output_dir, "Figure_S1B_U2OS_mn_growth_nls_params_with_CI.csv"))
+
+kbl(U2OS_fits_ci) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+```{r}
+#install.packages("minpack.lm")
+library(minpack.lm)
+
+# Model 1: All data together (no group effect)
+fit_global <- nlsLM(
+  fold_change ~ y0 + (plateau - y0) * (1 - exp(-k * minutes)),
+  data = mn_growth_u2os,
+  start = list(
+    y0 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k = 0.01
+  )
+)
+
+# Model 2: Each group has its own parameters
+mn_growth_u2os$grp_pn5 <- as.numeric(mn_growth_u2os$nuclei_number == "pn5")
+mn_growth_u2os$grp_mn51 <- as.numeric(mn_growth_u2os$nuclei_number == "mn5.1")
+mn_growth_u2os$grp_mn52 <- as.numeric(mn_growth_u2os$nuclei_number == "mn5.2")
+
+fit_sep <- nlsLM(
+  fold_change ~ 
+    grp_pn5*(y0_1 + (plateau_1 - y0_1)*(1-exp(-k_1*minutes))) +
+    grp_mn51*(y0_2 + (plateau_2 - y0_2)*(1-exp(-k_2*minutes))) +
+    grp_mn52*(y0_3 + (plateau_3 - y0_3)*(1-exp(-k_3*minutes))),
+  data = mn_growth_u2os,
+  start = list(
+    y0_1 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau_1 = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k_1 = 0.01,
+    y0_2 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau_2 = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k_2 = 0.01,
+    y0_3 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau_3 = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k_3 = 0.01
+  )
+)
+
+# Compare models with ANOVA or AIC
+anova(fit_global, fit_sep)
+AIC(fit_global, fit_sep)
+```
+Present the parameter estimates (and their CIs if possible) for each group, and the result of your model comparison test. 
+"Separate model fits significantly better: p = <2e-16 ***"
+
+To statistically assess whether the growth curves differed between the three groups (pn5, mn5.1, mn5.2), we compared two nonlinear models: a global model in which all groups shared the same one-phase association parameters, and a separate model in which each group was allowed its own set of parameters. Both models were fit to the fold change versus time data using nonlinear least squares. We then performed a formal model comparison using an analysis of variance (ANOVA) test (likelihood ratio test) to determine whether the additional complexity of fitting group-specific curves was justified by a significantly improved fit. The results demonstrated that the separate model provided a significantly better fit to the data than the global model (p < 2 × 10⁻¹⁶), indicating that the growth dynamics differ substantially between groups.
+```{r}
+# Do MN share parameters?
+# Model A: all parameters free
+fit_A <- nlsLM(
+  fold_change ~ 
+    (nuclei_number == "pn5") * (y0_1 + (plateau_1 - y0_1) * (1 - exp(-k_1 * minutes))) +
+    (nuclei_number == "mn5.1") * (y0_2 + (plateau_2 - y0_2) * (1 - exp(-k_2 * minutes))) +
+    (nuclei_number == "mn5.2") * (y0_3 + (plateau_3 - y0_3) * (1 - exp(-k_3 * minutes))),
+  data = mn_growth_u2os,
+  start = list(
+    y0_1 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau_1 = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k_1 = 0.01,
+    y0_2 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau_2 = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k_2 = 0.01,
+    y0_3 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau_3 = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k_3 = 0.01
+  )
+)
+
+
+# Model B: mn5.1 and mn5.2 share parameters
+fit_B <- nlsLM(
+  fold_change ~ 
+    (nuclei_number == "pn5") * (y0_1 + (plateau_1 - y0_1) * (1 - exp(-k_1 * minutes))) +
+    (nuclei_number %in% c("mn5.1", "mn5.2")) * (y0_2 + (plateau_2 - y0_2) * (1 - exp(-k_2 * minutes))),
+  data = mn_growth_u2os,
+  start = list(
+    y0_1 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau_1 = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k_1 = 0.01,
+    y0_2 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau_2 = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k_2 = 0.01)
+)
+
+
+# Model C: all share parameters
+fit_C <- nlsLM(
+  fold_change ~ y0 + (plateau - y0) * (1 - exp(-k * minutes)),
+  data = mn_growth_u2os,
+    start = list(
+    y0 = min(mn_growth_u2os$fold_change, na.rm=TRUE),
+    plateau = max(mn_growth_u2os$fold_change, na.rm=TRUE),
+    k = 0.01
+))
+
+# Compare models with AIC or ANOVA
+AIC(fit_A, fit_B, fit_C)
+anova(fit_B, fit_A) # Does freeing mn5.1/mn5.2 make fit better?
+anova(fit_C, fit_B) # Does freeing pn5 make fit better?
+
+```
+Model comparison using AIC and likelihood ratio tests (ANOVA) showed that the model allowing each group ("pn5", "mn5.1", and "mn5.2") to have its own parameters (fit_A) provided a substantially better fit to the data than models in which "mn5.1" and "mn5.2" were pooled (fit_B), or all three groups were pooled (fit_C). The differences in AIC between models were very large (ΔAIC > 900), and both ANOVA comparisons were highly significant, indicating that all three groups have distinct growth dynamics.
+```{r}
+# Visualize MN growth curves with fitted lines
+
+p_mn_growth_u2os <- ggplot(mn_growth_u2os, aes(x = minutes, y = fold_change, color = nuclei_number)) +
+  geom_point(alpha = 0.2, size = 0.2) +
+  geom_smooth(method = "nlsLM",
+              formula = y ~ y0 + (plateau - y0) * (1 - exp(-k * x)),
+              method.args = list(
+                start = list(y0 = 0, plateau = 2, k = 0.01)
+              ),
+              se = FALSE,
+              size = 0.2,
+              linewidth = 0.5) +
+  labs(title = "",
+       x = "Time (m)",
+       y = "Area fold change") +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "right",
+        legend.key.height = unit(0.6, "lines"),
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+  scale_x_continuous(limits = c(0, 600)) +
+  scale_color_manual(values = c("pn5" = "#5E5E5E", "mn5.1" = "#4A9B8E", "mn5.2" = "#454372"),
+                     breaks = c("pn5", "mn5.1", "mn5.2"),
+                     labels = c("Nuc", "MN_1", "MN_2")) +
+  scale_fill_manual(values = c("pn5" = "#5E5E5E", "mn5.1" = "#4A9B8E", "mn5.2" = "#454372"),
+                    breaks = c("pn5", "mn5.1", "mn5.2"),
+                     labels = c("Nuc", "MN_1", "MN_2"))
+
+ggsave(filename = file.path(output_dir, "Figure_1B_mn_growth_u2os.svg"), 
+       plot = p_mn_growth_u2os, 
+       width = 2.3, height = 1.67, dpi = 600)
+
+print(p_mn_growth_u2os)
+```
+
+```{r}
+# Visualize NLS parameters with CIs
+param_table_long <- param_table %>%
+  pivot_longer(cols = c(plateau, initial_rate, plateau_95_time),
+               names_to = "parameter",
+               values_to = "estimate")
+
+U2OS_fits_ci_short <- U2OS_fits_ci %>%
+  dplyr::select(nuclei_number,
+                estimate_plateau, conf.low_plateau, conf.high_plateau,
+                initial_rate, initial_rate_conf.low, initial_rate_conf.high,
+                plateau_95_time, plateau_95_time_conf.low, plateau_95_time_conf.high) %>%
+  rename("plateau" = estimate_plateau)
+
+labels <- c(
+  "plateau" = "Area fold change",
+  "initial_rate" = "Initial growth rate",
+  "plateau_95_time" = "Time to plateau"
+)
+
+p_nls_params_u2os <- ggplot(param_table_long, aes(x = nuclei_number, y = estimate, fill = nuclei_number)) +
+  geom_bar(stat = "identity",  position = "dodge", alpha = 0.7) +
+# Add CI bars based on U2OS_fits_ci_short
+  geom_errorbar(data = U2OS_fits_ci_short %>%
+                  pivot_longer(cols = c(plateau, initial_rate, plateau_95_time),
+                               names_to = "parameter",
+                               values_to = "estimate") %>%
+                  mutate(conf.low = case_when(parameter == "plateau" ~ conf.low_plateau,
+                                              parameter == "initial_rate" ~ initial_rate_conf.low,
+                                              parameter == "plateau_95_time" ~ plateau_95_time_conf.low),
+                         conf.high = case_when(parameter == "plateau" ~ conf.high_plateau,
+                                               parameter == "initial_rate" ~ initial_rate_conf.high,
+                                               parameter == "plateau_95_time" ~ plateau_95_time_conf.high)) ,
+                aes(x = nuclei_number, y = estimate, ymin = conf.low, ymax = conf.high),
+                width = 0.2,
+                position = position_dodge(width = 0.9),
+                size = 0.3) +
+  labs(title = "",
+       x = "",
+       y = "Parameter estimate") +
+  scale_x_discrete(labels = c("pn5" = "Nuc", "mn5.1" = "MN_1", "mn5.2" = "MN_2")) +
+  scale_y_continuous(expand = c(0,0)) +
+  facet_wrap(~parameter, scales = "free_y", nrow = 1, labeller = labeller(parameter = labels)) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+  scale_fill_manual(values = c("pn5" = "#5E5E5E", "mn5.1" = "#4A9B8E", "mn5.2" = "#454372"),
+                    breaks = c("pn5", "mn5.1", "mn5.2"),
+                    labels = c("Nuc", "MN_1", "MN_2"))
+
+ggsave(filename = file.path(output_dir, "Figure_S1B_nls_params_u2os.svg"),
+       plot = p_nls_params_u2os, 
+       width = 3.8, height = 1.67, dpi = 600)
+
+print(p_nls_params_u2os)
+
+```
+
+CI intervals are non overlapping for all parameters. Copilot said: The `plateau_95_time` represents the estimated time required
+The plateau_95_time represents the estimated time required for the growth curve to reach 95% of its plateau value, indicating when the system has nearly achieved its maximum response.
+
+# Figure 1C and S1C
+### Correlation of MN area and NL gap area
+Data: MN area NL gap area_cl.csv
+
+```{r}
+# Read in data ----
+MN_gap_area <- read_csv(here("data","MN area NL gap area_cl.csv"))
+
+# Calculate change between timepoints for gap_fold and mn_fold
+MN_gap_area <- MN_gap_area %>%
+  mutate(gap_fold_change = gap_fold - lag(gap_fold),
+         mn_fold_change = mn_fold - lag(mn_fold)) #%>%
+  #filter(!is.na(gap_fold_change) & !is.na(mn_fold_change))
+  
+# Perform Loess smoothing on gap_fold and mn_fold to eliminate noise due to focal drift
+
+MN_gap_area <- MN_gap_area %>%
+  mutate(gap_fold_smooth = loess(gap_fold ~ time, span = 0.3)$fitted,
+         mn_fold_smooth = loess(mn_fold ~ time, span = 0.3)$fitted) %>%
+  mutate(gap_fold_change_smooth = gap_fold_smooth - lag(gap_fold_smooth),
+         mn_fold_change_smooth = mn_fold_smooth - lag(mn_fold_smooth)) %>%
+  filter(!is.na(gap_fold_change_smooth) & !is.na(mn_fold_change_smooth))
+  
+# Test for correlation between gap_fold_change_smooth and mn_fold_change_smooth
+cor_test <- cor.test(MN_gap_area$gap_fold_change_smooth, MN_gap_area$mn_fold_change_smooth, method = "pearson")
+
+# Save correlation results as a .csv
+cor_test_df <- data.frame(
+  statistic = cor_test$statistic,
+  p_value = cor_test$p.value,
+  estimate = cor_test$estimate,
+  conf_low = cor_test$conf.int[1],
+  conf_high = cor_test$conf.int[2],
+  method = cor_test$method,
+  alternative = cor_test$alternative
+)
+
+write_csv(cor_test_df, 
+          file = file.path(output_dir, "Figure_1C_MN_gap_area_correlation_test.csv"))
+
+# Print correlation test results
+print(cor_test)
+
+```
+
+```{r}
+# Visualize data points and cureve fits for gap_fold and mn_fold over time
+p_MN_gap_area_time <- ggplot(MN_gap_area, aes(x = time)) +
+  geom_point(aes(y = gap_fold), color = "#454372", alpha = 0.3, size = 0.5) +
+  geom_smooth(aes(y = gap_fold), color = "#454372", size = 0.2) +
+  geom_point(aes(y = mn_fold), color = "#4A9B8E", alpha = 0.3, size = 0.5) +
+  geom_smooth(aes(y = mn_fold), color = "#4A9B8E", size = 0.2) +
+  labs(title = "",
+       x = "Time (m)",
+       y = "Area fold change") +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0.05, 0.05, 0.05), "inches"))
+
+ggsave(filename = file.path(output_dir, "Figure_1C_MN_gap_area_time_plot.svg"), 
+       plot = p_MN_gap_area_time, 
+       width = 1.67, height = 1.67, dpi = 600)
+
+p_MN_gap_area_time
+
+```
+
+```{r}
+# Visualize correlation with scatter plot and smooth plot for gap_fold_change_smooth and mn_fold_change_smooth
+
+p_MN_gap_area <- ggplot(MN_gap_area, aes(x = gap_fold_change_smooth, y = mn_fold_change_smooth)) +
+  geom_point_rast(alpha = 0.5) +
+  geom_smooth(method = "lm", color = "#454372", se = TRUE) +
+  labs(title = "",
+       x = "NL gap fold change",
+       y = "MN area fold change") +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(plot.margin = unit(c(0, 0.2, 0, 0), "inches"),
+        legend.position = "none") +
+  stat_cor(method = "pearson", 
+           label.x = 0.065, 
+           label.y = -0.04,
+           size = 2)
+
+ggsave(filename = file.path(output_dir, "Figure_S1C_MN_gap_area_correlation_plot.svg"), 
+       plot = p_MN_gap_area, 
+       width = 2.8, height = 1.67, dpi = 600)
+
+p_MN_gap_area
+```
+
+
+# Figure 1F
+### Hypotonic MN rupture
+Data: nuc_growth_mn_rupture.xlsx
+
+```{r}
+# Load data ----
+hypo_rupture_data <- read_excel(here("data","nuc_growth_mn_rupture.xlsx"), sheet = "Sheet1") %>%
+  filter(treat %in% c("hypo_ctrl", "hypo_12_1hr")) %>%
+  mutate(treat = case_when(treat == "hypo_ctrl" ~ "Ctrl",
+                           treat == "hypo_12_1hr" ~ "Hypo")) %>%
+  mutate(treat = factor(treat, levels = c("Ctrl", "Hypo")))
+
+# Summarize data by treatment and replicate ----
+hypo_rupture_summary <- hypo_rupture_data %>%
+  group_by(treat, rep) %>%
+  summarise(
+    n = sum(mn),
+    intact_mn = sum(intact),
+    rupture_mn = n-intact_mn,
+    proportion_intact = intact_mn/n) %>%
+  ungroup()
+
+# Summarize data by treatment
+hypo_rupture_summary_pool <- hypo_rupture_summary %>%
+  group_by(treat) %>%
+  summarise(
+    n = sum(n),
+    intact_mn = sum(intact_mn),
+    rupture_mn = sum(rupture_mn),
+    proportion_intact = intact_mn/n) %>%
+  ungroup() %>%
+  mutate(rep = "pooled")
+
+# Combine replicate and pooled summaries
+hypo_rupture_summary_all <- bind_rows(hypo_rupture_summary, hypo_rupture_summary_pool) %>%
+  arrange(treat, rep)
+
+# Save summary table to output directory ----
+write_csv(hypo_rupture_summary_all, 
+          file = file.path(output_dir, "Figure_1F_hypo_rupture_summary.csv"))
+
+# Display summary table as kbl
+hypo_rupture_summary_all %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+
+```{r}
+# Statistical test: Fisher's exact test for MN rupture by treatment ----
+hypo_rupture_fisher <- hypo_rupture_summary_pool %>%
+  dplyr::select(treat, intact_mn, rupture_mn) %>%
+  column_to_rownames(var = "treat") %>%
+  as.matrix() %>%
+  fisher.test()
+
+# Save statistical test results to output directory after adding group 1 and 2, significance and xy position for plotting----
+hypo_rupture_fisher_df <- data.frame(
+  p_value = hypo_rupture_fisher$p.value,
+  conf_low = hypo_rupture_fisher$conf.int[1],
+  conf_high = hypo_rupture_fisher$conf.int[2],
+  method = hypo_rupture_fisher$method,
+  alternative = hypo_rupture_fisher$alternative
+) %>%
+  mutate(
+    group1 = "Ctrl",
+    group2 = "Hypo",
+    xmin = 1,
+    xmax = 2,
+    y.position = 0.8
+  ) %>%
+  add_significance("p_value")
+
+write_csv(hypo_rupture_fisher_df, 
+          file = file.path(output_dir, "Figure_1F_hypo_rupture_fisher_test.csv"))
+
+# Display statistical test results as kbl
+hypo_rupture_fisher_df %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+```{r}
+# Visualize MN rupture by treatment with pooled proportion as bar plot and replicate proportions as dots
+
+p_hypo_rupture <- ggplot(hypo_rupture_summary, aes(x = treat, y = proportion_intact)) +
+  geom_bar(data = hypo_rupture_summary_pool, aes(x = treat, y = proportion_intact, fill = treat), 
+           stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_beeswarm(size = 1, alpha = 0.8, color = "darkgray") +
+  labs(title = "",
+       x = "",
+       y = "Intact proportion") +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0,0)) +
+  scale_fill_manual(values = bulk_rupt_drug) +
+  stat_pvalue_manual(
+    hypo_rupture_fisher_df,
+    label = "p_value.signif",
+    tip.length = 0.01,
+    label.size = 2.8) +
+  # Add n values to graph
+  geom_text(data = hypo_rupture_summary_pool, 
+            aes(x = treat, y = 0, label = n), 
+            size = 1.5, vjust = -0.5) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches"))
+
+ggsave(filename = file.path(output_dir, "Figure_1F_hypo_rupture.svg"), 
+       plot = p_hypo_rupture, 
+       width = 1.25, height = 1.67, dpi = 600)
+
+print(p_hypo_rupture)
+```
+
+# Figure S1D
+### Nuclear area hypo
+Data: hypo nuc growth areas.xlsx
+```{r}
+# Load data ----
+hypo_nuc_growth <- read_excel(here("data","hypo nuc growth areas.xlsx")) %>%
+  filter(treat %in% c("hypo_ctrl", "hypo_1_2_1hr")) %>%
+  mutate(treat = case_when(treat == "hypo_ctrl" ~ "Ctrl",
+                           treat == "hypo_1_2_1hr" ~ "Hypo")) %>%
+  mutate(treat = factor(treat, levels = c("Ctrl", "Hypo"))) %>%
+  filter(nuc == "p")
+
+# Summarize data by treatment
+hypo_nuc_growth_summary <- hypo_nuc_growth %>%
+  group_by(treat) %>%
+  summarise(
+    mean_area = mean(area_um),
+    sd_area = sd(area_um),
+    n = n()
+  ) %>%
+  ungroup()
+
+# Save summary table to output directory ----
+write_csv(hypo_nuc_growth_summary, 
+          file = file.path(output_dir, "Figure_S1D_hypo_nuc_growth_summary.csv"))
+
+# Display summary table as kbl
+hypo_nuc_growth_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Statistical test: wilcoxon test for nuclear area by treatment ----
+hypo_nuc_growth_stats <- hypo_nuc_growth %>%
+  wilcox_test(area_um ~ treat) %>%
+  add_significance() %>%
+  add_xy_position()
+
+# Save statistical test results to output directory ----
+write_csv(hypo_nuc_growth_stats, 
+          file = file.path(output_dir, "Figure_S1D_hypo_nuc_growth_wilcox_test.csv"))
+
+# Display statistical test results as kbl
+hypo_nuc_growth_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+
+```{r}
+# Visualize nuclear area by treatment with data points
+
+p_hypo_nuc_growth <- ggplot(hypo_nuc_growth, aes(x = treat, y = area_um)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, color = "#5E5E5E") +
+  labs(title = "",
+       x = "",
+       y = "Nuclear area (µm²)") +
+  stat_summary(fun.data= median_cl, size = 0.01, color = "black") +
+  scale_y_continuous(limits = c(0, 800), breaks = seq(0, 800, by = 200), expand = c(0,0)) +
+  stat_pvalue_manual(
+    hypo_nuc_growth_stats,
+    label = "p.signif",
+    tip.length = 0.01,
+    label.size = 2.8) +
+  # Add n values to graph
+  geom_text(data = hypo_nuc_growth_summary, 
+            aes(x = treat, y = 0, label = n), 
+            color = "black", size = 1.5, vjust = -0.5) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches"))
+
+ggsave(filename = file.path(output_dir, "Figure_S1D_hypo_nuc_growth.svg"),
+       plot = p_hypo_nuc_growth, 
+       width = 1.25, height = 1.67, dpi = 600)
+
+print(p_hypo_nuc_growth)
+       
+```
+
+
+# Figure S1F
+### Mean Ran mcherry intensity
+Data: Ran mCherry intensity measurements.xlsx
+```{r}
+# Load data ----
+ran_mCh_intensity <- read_excel(here("data","Ran intensity measurements.xlsx")) %>%
+  filter(mean_ch == "RanT24N") %>%
+  mutate(sample = paste(marker, nuclei, sep = "_")) %>%
+  mutate(sample = factor(sample, levels = c("ran_neg_p", "ran_100_p",
+                                            "ran_neg_m", "ran_100_m")))
+#  Summarize data by dample and date
+ran_mCh_intensity_summary <- ran_mCh_intensity %>%
+  group_by(sample, date) %>%
+  summarise(
+    mean_intensity = mean(mean),
+    sd_intensity = sd(mean),
+    n = n()
+  ) %>%
+  ungroup()
+
+# Save summary table to output directory ----
+write_csv(ran_mCh_intensity_summary, 
+          file = file.path(output_dir, "Figure_S1F_ran_mCh_intensity_summary.csv"))
+
+# Display summary table as kbl
+ran_mCh_intensity_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Normalize data by mean value of ran_neg_p for each date
+ran_mCh_intensity <- ran_mCh_intensity %>%
+  group_by(date) %>%
+  mutate(ran_neg_p_mean = mean(mean[sample == "ran_neg_p"])) %>%
+  ungroup() %>%
+  mutate(mean_norm = mean / ran_neg_p_mean) %>%
+  dplyr::select(-ran_neg_p_mean)
+
+# Summarize normalized data by sample and date
+ran_mCh_intensity_norm_summary <- ran_mCh_intensity %>%
+  group_by(sample, date) %>%
+  summarise(
+    mean_intensity_norm = mean(mean_norm),
+    sd_intensity_norm = sd(mean_norm),
+    n = n()
+  ) %>%
+  ungroup()
+
+# Save normalized summary table to output directory ----
+write_csv(ran_mCh_intensity_norm_summary, 
+          file = file.path(output_dir, "Figure_S1F_ran_mCh_intensity_norm_summary.csv"))
+
+# Display normalized summary table as kbl
+ran_mCh_intensity_norm_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+
+```{r}
+# Statistical test: k-w test for Ran mCh intensity by sample followed by Dunn's if significant ----
+
+ran_mCh_intensity_kw <- ran_mCh_intensity %>%
+  kruskal_test(mean_norm ~ sample)
+
+if(ran_mCh_intensity_kw$p < 0.05){
+  ran_mCh_intensity_stats <- ran_mCh_intensity %>%
+    dunn_test(mean_norm ~ sample, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  ran_mCh_intensity_stats <- ran_mCh_intensity_kw
+}
+
+# Save statistical test results to output directory ----
+write_csv(ran_mCh_intensity_stats, 
+          file = file.path(output_dir, "Figure_S1F_ran_mCh_intensity_stats.csv"))
+
+# Display statistical test results as kbl
+ran_mCh_intensity_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+
+
+### Proportion nuclei ("p") expressing Ran mCh
+```{r}
+# Define threshold for expression based on ran_neg for nuclei p. Do each date separately
+ran_neg_threshold <- ran_mCh_intensity %>%
+  filter(marker == "ran_neg" & nuclei == "p") %>%
+  summarise(threshold = mean(mean_norm) + 3 * sd(mean_norm)) %>%
+  ungroup()
+
+ran_neg_threshold
+```
+
+
+```{r}
+# Visualize thresholds as a red line on a jitter graph
+p_ran_mCh_threshold <- ggplot(ran_mCh_intensity %>% filter(nuclei == "p"), aes(x = interaction(marker), y = mean_norm, color = date)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2) +
+  geom_hline(data = ran_neg_threshold, aes(yintercept = threshold), color = "red", linetype = "dashed") +
+  labs(title = "",
+       x = "",
+       y = "RanT24N mCherry mean int. (au)") +
+  #scale_y_continuous(limits = c(0, 300), breaks = seq(0, 300, by = 50), expand = c(0,0)) +
+  scale_x_discrete(labels = c("ran_neg_p" = "-dox\nNuc",
+                              "ran_100_p" = "+dox\nNuc",
+                              "ran_neg_m" = "-dox\nMN",
+                              "ran_100_m" = "+dox\nMN")) +
+  scale_color_manual(values = c("#5E5E5E","#5E5E5E","#A36D90","#A36D90")) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches"))
+
+print(p_ran_mCh_threshold)
+```
+
+```{r}
+# Calculate proportion of nuclei p expressing Ran mCh above threshold by sample
+ran_mCh_expression_summary <- ran_mCh_intensity %>%
+  filter(nuclei == "p") %>%
+  mutate(expressing = ifelse(mean_norm > ran_neg_threshold$threshold, 1, 0)) %>%
+  group_by(sample) %>%
+  summarise(
+    n = n(),
+    expressing_n = sum(expressing),
+    proportion_expressing = expressing_n / n
+  ) %>%
+  ungroup()
+
+# Save expression summary table to output directory ----
+write_csv(ran_mCh_expression_summary, 
+          file = file.path(output_dir, "Figure_S1E_ran_mCh_expression_summary.csv"))
+
+# Display expression summary table as kbl
+ran_mCh_expression_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Visualize Ran mCh intensity by sample with data points ----
+p_ran_mCh_intensity <- ggplot(ran_mCh_intensity, aes(x = sample, y = mean_norm, color = sample)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 0.6) +
+  labs(title = "",
+       x = "",
+       y = "Norm. mCherry mean int.") +
+  stat_summary(fun.data= median_cl, size = 0.05, color = "black") +
+  scale_y_continuous(limits = c(0, 16), breaks = seq(0, 16, by = 4), expand = c(0,0)) +
+  stat_pvalue_manual(
+    ran_mCh_intensity_stats,
+    label = "p.signif", 
+    tip.length = 0.01,
+    label.size = 2.8,
+    step.increase = 0.04) +
+  scale_x_discrete(labels = c("ran_neg_p" = "Ctrl\nNuc",
+                              "ran_100_p" = "RanT24N\nNuc",
+                              "ran_neg_m" = "Ctrl\nMN",
+                              "ran_100_m" = "RanT24N\nMN")) +
+  scale_color_manual(values = c("#5E5E5E","#5E5E5E","#4A9B8E","#4A9B8E")) +
+  geom_text(data = ran_mCh_intensity_summary %>% group_by(sample) %>%
+                summarise(n = sum(n)),
+            aes(x = sample, y = 0, label = n), 
+            color = "black", size = 1.5, vjust = -0.2) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches"))
+
+ggsave(filename = file.path(output_dir, "Figure_S1F_ran_mCh_intensity.svg"), 
+       plot = p_ran_mCh_intensity, 
+       width = 2, height = 1.67, dpi = 600)
+
+print(p_ran_mCh_intensity)
+```
+
+# Figure S1G
+### Mean Ran intensity
+Data: Ran intensity measurements.xlsx
+```{r}
+# Load data ----
+ran_intensity <- read_excel(here("data","Ran intensity measurements.xlsx")) %>%
+  filter(mean_ch == "Ran") %>%
+  mutate(sample = paste(marker, nuclei, sep = "_")) %>%
+  mutate(sample = factor(sample, levels = c("ran_neg_p", "ran_100_p",
+                                            "ran_neg_m", "ran_100_m")))
+
+# Summarize data by sample and date
+ran_intensity_summary <- ran_intensity %>%
+  group_by(sample, date) %>%
+  summarise(
+    mean_intensity = mean(mean),
+    sd_intensity = sd(mean),
+    n = n()
+  ) %>%
+  ungroup()
+
+# Save summary table to output directory ----
+write_csv(ran_intensity_summary, 
+          file = file.path(output_dir, "Figure_S1G_ran_intensity_summary.csv"))
+
+# Display summary table as kbl
+ran_intensity_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+```{r}
+# Normalize data by mean value of ran_neg_p for each date
+ran_intensity <- ran_intensity %>%
+  group_by(date) %>%
+  mutate(ran_neg_p_mean = mean(mean[sample == "ran_neg_p"])) %>%
+  ungroup() %>%
+  mutate(mean_norm = mean / ran_neg_p_mean) %>%
+  dplyr::select(-ran_neg_p_mean)
+
+# Summarize normalized data by sample
+ran_intensity_norm_summary <- ran_intensity %>%
+  group_by(sample) %>%
+  summarise(
+    mean_intensity_norm = mean(mean_norm),
+    sd_intensity_norm = sd(mean_norm),
+    n = n()
+  ) %>%
+  ungroup()
+
+# Save normalized summary table to output directory ----
+write_csv(ran_intensity_norm_summary, 
+          file = file.path(output_dir, "Figure_S1G_ran_intensity_norm_summary.csv"))
+
+# Display normalized summary table as kbl
+ran_intensity_norm_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+
+```
+```{r}
+# Statistical test: k-w test for Ran intensity by sample followed by Dunn's if significant ----
+
+ran_intensity_kw <- ran_intensity %>%
+  kruskal_test(mean_norm ~ sample)
+
+if(ran_intensity_kw$p < 0.05){
+  ran_intensity_stats <- ran_intensity %>%
+    dunn_test(mean_norm ~ sample, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  ran_intensity_stats <- ran_intensity_kw
+}
+
+# Save statistical test results to output directory ----
+write_csv(ran_intensity_stats, 
+          file = file.path(output_dir, "Figure_S1G_ran_intensity_stats.csv"))
+
+# Display statistical test results as kbl
+ran_intensity_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+```{r}
+# Visualize Ran intensity by sample with data points ----
+p_ran_intensity <- ggplot(ran_intensity, aes(x = sample, y = mean_norm, color = sample)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 0.6) +
+  labs(title = "",
+       x = "",
+       y = "Norm. Ran mean int.") +
+  stat_summary(fun.data= median_cl, size = 0.1, color = "black") +
+  scale_y_continuous(limits = c(0, 5.5), breaks = seq(0, 5.5, by = 1), expand = c(0,0)) +
+  stat_pvalue_manual(
+    ran_intensity_stats,
+    label = "p.signif", 
+    tip.length = 0.01,
+    label.size = 2.8,
+    step.increase = 0.08) +
+  scale_x_discrete(labels = c("ran_neg_p" = "Ctrl\nNuc",
+                              "ran_100_p" = "RanT24N\nNuc",
+                              "ran_neg_m" = "Ctrl\nMN",
+                              "ran_100_m" = "RanT24N\nMN")) +
+  scale_color_manual(values = c("#5E5E5E","#5E5E5E","#4A9B8E","#4A9B8E")) +
+  geom_text(data = ran_intensity_summary %>% group_by(sample) %>%
+              summarise(n = sum(n)),
+            aes(x = sample, y = 0, label = n), 
+            color = "black", size = 1.5, vjust = -0.2) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches"))
+
+ggsave(filename = file.path(output_dir, "Figure_S1G_ran_intensity.svg"),
+       plot = p_ran_intensity, 
+       width = 2, height = 1.67, dpi = 600)
+
+print(p_ran_intensity)
+```
+
+
+# Figure S1H
+### Nuclear area RanT24N
+Data: Ran intensity measurements.xlsx
+```{r}
+# Load data ----
+ran_nuc_area <- read_excel(here("data","Ran intensity measurements.xlsx")) %>%
+  filter(nuclei == "p") %>%
+  filter(mean_ch == "RanT24N") %>%
+  mutate(marker = factor(marker, levels = c("ran_neg", "ran_100"))) %>%
+  dplyr::select(marker, date, area)
+
+# Summarize data by marker and date
+ran_nuc_area_summary <- ran_nuc_area %>%
+  group_by(marker) %>%
+  summarise(
+    mean_area = mean(area),
+    sd_area = sd(area),
+    n = n()
+  ) %>%
+  ungroup()
+
+# Save summary table to output directory ----
+write_csv(ran_nuc_area_summary, 
+          file = file.path(output_dir, "Figure_S1H_ran_nuc_area_summary.csv"))
+
+# Display summary table as kbl
+ran_nuc_area_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Statistical test: wilcoxon test for nuclear area by marker ----
+ran_nuc_area_stats <- ran_nuc_area %>%
+  wilcox_test(area ~ marker) %>%
+  add_significance() %>%
+  add_xy_position()
+
+# Save statistical test results to output directory ----
+write_csv(ran_nuc_area_stats, 
+          file = file.path(output_dir, "Figure_S1H_ran_nuc_area_wilcox_test.csv"))
+
+# Display statistical test results as kbl
+ran_nuc_area_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+```{r}
+# Visualize nuclear area by marker with data points ----
+p_ran_nuc_area <- ggplot(ran_nuc_area, aes(x = marker, y = area, )) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 1, color = "#5E5E5E") +
+  labs(title = "",
+       x = "",
+       y = "Nuclear area (µm²)") +
+  stat_summary(fun.data= median_cl, size = 0.05, color = "black") +
+  scale_y_continuous(limits = c(0, 600), breaks = seq(0, 600, by = 100), expand = c(0,0)) +
+  stat_pvalue_manual(
+    ran_nuc_area_stats,
+    label = "p.signif",
+    tip.length = 0.01,
+    label.size = 2.8,
+    bracket.nudge.y = 25) +
+  scale_x_discrete(labels = c("ran_neg" = "Ctrl",
+                              "ran_100" = "RanT24N")) +
+  # Add n-values to graph
+  geom_text(data = ran_nuc_area %>%
+              group_by(marker) %>%
+              summarise(n = n()),
+            aes(x = marker, y = 0, label = n),
+            color = "black",
+            size = 2,
+            vjust = -0.5) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches"))
+
+ggsave(filename = file.path(output_dir, "Figure_S1H_ran_nuc_area.svg"),
+       plot = p_ran_nuc_area, 
+       width = 1.25, height = 1.67, dpi = 600)
+
+print(p_ran_nuc_area)
+```
+
+
+# Figure S1I
+### MN area RanT24N
+Data: Ran intensity measurements.xlsx
+```{r}
+# Load data ----
+ran_mn_area <- read_excel(here("data","Ran intensity measurements.xlsx")) %>%
+  filter(nuclei == "m") %>%
+  filter(mean_ch == "RanT24N") %>%
+  mutate(marker = factor(marker, levels = c("ran_neg", "ran_100"))) %>%
+  dplyr::select(marker, date, area)
+
+# Summarize data by marker and date
+ran_mn_area_summary <- ran_mn_area %>%
+  group_by(marker, date) %>%
+  summarise(
+    mean_area = mean(area),
+    sd_area = sd(area),
+    n = n()
+  ) %>%
+  ungroup()
+
+# Save summary table to output directory ----
+write_csv(ran_mn_area_summary, 
+          file = file.path(output_dir, "Figure_S1I_ran_mn_area_summary.csv"))
+
+# Display summary table as kbl
+ran_mn_area_summary %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+```{r}
+# Statistical test: wilcoxon test for MN area by marker ----
+ran_mn_area_stats <- ran_mn_area %>%
+  wilcox_test(area ~ marker) %>%
+  add_significance() %>%
+  add_xy_position()
+
+# Save statistical test results to output directory ----
+write_csv(ran_mn_area_stats, 
+          file = file.path(output_dir, "Figure_S1I_ran_mn_area_wilcox_test.csv"))
+
+# Display statistical test results as kbl
+ran_mn_area_stats %>%
+  kbl() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = F)
+```
+
+Tried Mood's median test, but results were the same so stick with wilcoxon for consistency
+```{r}
+# Visualize MN area by marker with data points ----
+p_ran_mn_area <- ggplot(ran_mn_area, aes(x = marker, y = area, )) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 1, color = "#4A9B8E") +
+  labs(title = "",
+       x = "",
+       y = "MN area (µm²)") +
+  stat_summary(fun.data= median_cl, size = 0.05, color = "black") +
+  scale_y_continuous(limits = c(0, 60), breaks = seq(0, 60, by = 20), expand = c(0,0)) +
+  stat_pvalue_manual(
+    ran_mn_area_stats,
+    label = "p.signif",
+    tip.length = 0.01,
+    label.size = 2.8,
+    bracket.nudge.y = 5) +
+  scale_x_discrete(labels = c("ran_neg" = "Ctrl",
+                              "ran_100" = "RanT24N")) +
+  # Add n-values to graph
+  geom_text(data = ran_mn_area %>%
+              group_by(marker) %>%
+              summarise(n = n()),
+            aes(x = marker, y = 0, label = n),
+            color = "black",
+            size = 1.5,
+            position = position_dodge(width = 0.5),
+            vjust = -0.5) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches"))
+
+ggsave(filename = file.path(output_dir, "Figure_S1I_ran_mn_area.svg"),
+       plot = p_ran_mn_area, 
+       width = 1.25, height = 1.67, dpi = 600)
+
+print(p_ran_mn_area)
+```
+
+# Figure 1H
+### MN integrity RanT24N
+Data: RanT24N_bulk.csv
+Stats: output_GEE/estimates_RanT24N_bulk_GEE.csv
+       output_GEE/summary_RanT24N_bulk_GEE.csv
+
+```{r}
+RanT24N_mn_bulk <- read_csv(here("data", "RanT24N_bulk.csv")) %>%
+ mutate(Label = paste(condition, chromosome, sep = "_")) %>%
+ rename(prop_intact = intact_freq,
+        total= total_mn) %>%
+  mutate(Label = factor(Label, levels = c("Control_bulk", "RanT24N_bulk")))
+
+# Read in summary data
+summary_rant24n <- read_csv(here("data/output_GEE", "estimates_RanT24N_bulk_GEE.csv")) %>%
+  mutate(Label = factor(Label, levels = c("Control_bulk", "RanT24N_bulk")))
+
+# Read in statistical test results
+stat_rant24n <- read_csv("data/output_GEE/summary_RanT24N_bulk_GEE.csv") %>%
+  mutate(y.position = 0.9)  # Manually set y positions for p-value brackets
+
+# Create mixed bar and dot plot with bar = summary_rant24n and dots = df_rant24n, replicate values, y = prop_intact, x = Label
+
+p_RanT24N_mn_bulk <- ggplot() +
+  geom_bar(data = summary_rant24n, aes(x = Label, y = prob, fill = Label), stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_errorbar(data = summary_rant24n, aes(x = Label, y = prob, ymin = prob - SE, ymax = prob + SE), width = 0.2, position = position_dodge(0.9), linewidth = 0.5) +
+  geom_beeswarm(data = RanT24N_mn_bulk, aes(x = Label, y = prop_intact), alpha = 0.8, size = 1, color = "darkgray") +
+  scale_fill_manual(values = bulk_rupt_drug) +
+  stat_pvalue_manual(stat_rant24n, label = "p.signif",
+                     tip.length = 0.02, 
+                     label.size = 2.8,
+                     step.increase = 0.01) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  labs(title = "",
+       x = "",
+       y = "Intact proportion") +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+  scale_x_discrete(labels = c("Control_bulk" = "Ctrl", "RanT24N_bulk" = "RanT24N")) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0, 0)) +
+  geom_text(data = RanT24N_mn_bulk%>%group_by(Label) %>% summarize(n = sum(total)), aes(x = Label, y = 0, label = n), size = 1.5, vjust = -0.3)
+
+# Save plot
+ggsave(filename = file.path(output_dir,"Figure_1H_RanT24N_bulk_GEE.svg"), 
+       plot = p_RanT24N_mn_bulk, 
+       width = 1.25, height = 1.67, dpi = 600)
+
+p_RanT24N_mn_bulk
+```
+
+
+# Figure 1I
+### RanT24N NL gap chr 18 MN
+Data: chr18_rant24n_gap_summary.csv
+```{r}
+# Load data ----
+chr18_rant24n_gap_summary <- read_csv(here("data","chr18_rant24n_gap_summary.csv")) %>%
+  mutate(chromosome = "18") %>%
+    mutate(Label = paste(condition, chromosome, sep = "_"),
+         prop_intact = gaps/total) %>%
+  mutate(Label = factor(Label, levels = c("Control_18", "RanT24N_18")))
+
+# Load summary data ----
+summary_rant24n_nl <- read_csv("data/output_GEE/estimates_RanT24N_NL_gaps_GEE.csv") %>%
+  mutate(Label = factor(Label, levels = c("Control_18", "RanT24N_18")))
+
+# Load statistical test results ----
+stat_rant24n_nl <- read_csv("data/output_GEE/summary_RanT24N_NL_gaps_GEE.csv") %>%
+  mutate(y.position = 0.9)  # Manually set y positions for p-value brackets
+
+# Visualize NL gaps in chr 18 MN by treatment with mixed bar and dot plot ----
+p_rant24n_nl <- ggplot() +
+  geom_bar(data = summary_rant24n_nl, aes(x = Label, y = prob, fill = Label), stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_errorbar(data = summary_rant24n_nl, aes(x = Label, y = prob, ymin = prob - SE, ymax = prob + SE), width = 0.2, position = position_dodge(0.9), linewidth = 0.5) +
+  geom_beeswarm_rast(data = chr18_rant24n_gap_summary, aes(x = Label, y = prop_intact), alpha = 0.8, size = 1, color = "darkgray") +
+  scale_fill_manual(values = chr_color_growth) +
+  stat_pvalue_manual(stat_rant24n_nl, label = "p.signif",
+                     tip.length = 0.02, 
+                     label.size = 2.8,
+                     step.increase = 0.01) +
+  theme_prism(base_size = 8, base_line_size = 0.4, base_fontface = "plain", axis_text_angle = 0) +
+  labs(title = "",
+       x = "",
+       y = "Proportion MN with gaps") +
+  theme(legend.position = "none",
+        plot.margin = unit(c(0.0, 0, 0, 0), "inches")) +
+  scale_x_discrete(labels = c("Control_18" = "Ctrl\nChr18", "RanT24N_18" = "RanT24N\nChr18")) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2), expand = c(0, 0)) +
+  geom_text(data = chr18_rant24n_gap_summary%>%group_by(Label) %>% summarize(n = sum(total)), aes(x = Label, y = 0, label = n), size = 1.5, vjust = -0.3)
+
+# Save plot
+ggsave(filename = file.path(output_dir,"Figure 1I_RanT24N_NL_gaps_chr18_GEE.svg"), 
+       plot = p_rant24n_nl, 
+       width = 1.25, height = 1.67, dpi = 600)
+
+p_rant24n_nl
+```
+
+```{r}
+
+```
+

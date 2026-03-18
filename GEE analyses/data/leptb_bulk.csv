@@ -1,0 +1,7 @@
+condition,replicate,intact,total,ruptured,prop_intact,chromosome
+Control,1,53,129,76,0.410852713,bulk
+Control,2,18,57,39,0.315789474,bulk
+Control,3,49,121,72,0.404958678,bulk
+LeptB,1,33,117,84,0.282051282,bulk
+LeptB,2,30,76,46,0.394736842,bulk
+LeptB,3,26,74,48,0.351351351,bulk

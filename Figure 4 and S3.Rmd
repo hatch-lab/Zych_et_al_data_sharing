@@ -1,0 +1,1920 @@
+---
+title: "Figure 4 and S3"
+author: "Emily Hatch"
+date: "2025-10-31"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  cache = TRUE, 
+  echo = TRUE, 
+  warning = FALSE, 
+  message = FALSE, 
+  error = FALSE,
+  fig.width = 1.75,
+  fig.height = 1.67,
+  dpi = 600
+)
+```
+
+#### Load libraries
+```{r libraries}
+# Load required libraries ----
+library(tidyverse)
+library(rstatix)
+library(ggbeeswarm)
+library(ggpubr)
+library(ggprism)
+library(stringr)
+library(ggrastr)
+library(kableExtra)
+library(magick)
+library(here)
+library(readxl)
+library(webshot2)
+
+library(emmeans)
+library(multcomp)
+library(geepack)
+library(car)
+library(effsize)
+library(gt)
+
+# Create output directory if needed
+if (!dir.exists("Figure 4 and S3")) {
+  dir.create("Figure 4 and S3")
+}
+
+# Set output directory to "Figure 4 and S3"
+output_dir <- here("Figure 4 and S3")
+
+# Statistical helper function - 95% CI median ----
+median_cl <- function(x, conf = 0.95, R = 1000) {
+  boot_medians <- replicate(R, median(sample(x, replace = TRUE)))
+  alpha <- (1 - conf) / 2
+  ci <- quantile(boot_medians, probs = c(alpha, 1 - alpha), na.rm = TRUE)
+  m <- median(x, na.rm = TRUE)
+  result <- data.frame(y = m, ymin = ci[1], ymax = ci[2])
+  return(result)
+}
+
+# Calculate effect size of RCC1 on Nuc and MN H3K27Ac mean intensity using cohen's D
+
+calculate_effect_size <- function(data, 
+                                          object_var = "Object",
+                                          doxy_var = "Doxy", 
+                                          test_var = "H3K27Ac_mean") {
+  
+  # Split data by Object and calculate Cohen's d for each
+  results <- by(data, data[[object_var]], function(subset) {
+    
+    # Check if there are enough observations
+    if (nrow(subset) < 2) return(NULL)
+    
+    # Check if both Doxy levels are present
+    if (length(unique(subset[[doxy_var]])) < 2) return(NULL)
+    
+    tryCatch({
+      # Calculate Cohen's d
+      cohens <- cohen.d(subset[[test_var]] ~ subset[[doxy_var]], 
+                        pooled = TRUE, 
+                        na.rm = TRUE)
+      
+      # Calculate p-value using t-test
+      p_val <- t.test(subset[[test_var]] ~ subset[[doxy_var]])$p.value
+      
+      # Return both results as a list
+      list(cohens = cohens, p_value = p_val)
+      
+    }, error = function(e) NULL)
+  })
+  
+  # Extract Cohen's d values, confidence intervals, and p-values into a data frame
+  effect_sizes <- data.frame(
+    Object = names(results),
+    cohens_d = sapply(results, function(x) if(is.null(x)) NA else x$cohens$estimate),
+    ci_lower = sapply(results, function(x) if(is.null(x)) NA else x$cohens$conf.int[1]),
+    ci_upper = sapply(results, function(x) if(is.null(x)) NA else x$cohens$conf.int[2]),
+    p_value = sapply(results, function(x) if(is.null(x)) NA else x$p_value),
+    magnitude = sapply(results, function(x) if(is.null(x)) NA else as.character(x$cohens$magnitude)),
+    stringsAsFactors = FALSE
+  ) %>%
+    mutate(
+      ci_formatted = sprintf("[%.3f, %.3f]", ci_lower, ci_upper),
+      p_value_formatted = ifelse(p_value < 0.001,
+                                 format(p_value, scientific = TRUE, digits = 3),
+                                 sprintf("%.4f", p_value))
+    )
+  
+  return(effect_sizes)
+}
+
+# Molly color schemes
+gap_color<-c("#F7B538","#7EA172","#084C61","#A4C695","#448FA3","#F7B538","#DA4167",  "#EC4E20") 
+chr_color_growth<- c("#A4C695","#A4C695","#448FA3", "#448FA3") #maroon, maroon,teal, teal
+chr_color<- c("#A4C695", "#448FA3", "#7EA172","#F7B538", "#084C61", "#EC4E20") #maroon, teal, green, yellow, navy, orange
+chr3_color<- c("#A4C695", "#EC4E20", "#448FA3","#F7B538", "#084C61", "#EC4E20") #maroon, teal, green, yellow, navy,orange
+bulk_rupt_drug<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+mn_nuc_color<-c("#5E5E5E","#4A9B8E","#454372") #grey, teal,  purple
+nup_color<-c("#5E5E5E","#A4C695", "#448FA3","#A36D90","#454372")
+chr19_color<- c("#448FA3", "#448FA3")
+```
+
+# Figure 4A
+### Analysis of Nups Nuc vs MN (MN:N ratio)
+Data: combined_nup_volume_data.csv
+```{r}
+nup_data <- read_csv(here("data","combined_nup_volume_data.csv")) %>%
+  filter(region == "m") %>%
+  mutate(protein = factor(protein, levels = c("nup133", "nup153", "tpr", "crm1")))
+
+# Summarize mn_pn_ratio data for plotting by protein
+nup_summary <- nup_data %>%
+  group_by(protein) %>%
+  summarise(
+    n = n(),
+    median_ratio = median(mn_pn_ratio, na.rm = TRUE),
+    ci_lower = quantile(mn_pn_ratio, 0.025, na.rm = TRUE),
+    ci_upper = quantile(mn_pn_ratio, 0.975, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# Write summary to CSV
+write_csv(nup_summary, file.path(output_dir, "Figure4A_Nup_MN_PN_Ratio_Summary.csv"))
+
+# Display as kbl
+nup_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Statistical analysis: kw followed by Dunn's comparison to Nup133 values
+nup_kw <- nup_data %>%
+  kruskal_test(mn_pn_ratio ~ protein)
+
+if(nup_kw$p < 0.05){
+  nup_stats <- nup_data %>%
+    dunn_test(mn_pn_ratio ~ protein, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  nup_stats <- nup_kw
+}
+
+# Write statistics to CSV
+write_csv(nup_stats, file.path(output_dir, "Figure4A_Nup_MN_PN_Ratio_Stats.csv"))
+
+# Display as kbl
+nup_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Visualize Nup MN:PN ratio data ----
+p_nup <- ggplot(nup_data, aes(x = protein, y = mn_pn_ratio, color = protein)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.5, cex = 1.5) +
+  stat_summary(fun.data = median_cl, color = "black", size = 0.05) +
+  scale_color_manual(values = nup_color) +
+  scale_y_continuous(limits = c(0, 1.25), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Nup133", "Nup153", "Tpr", "Crm1")) +
+  labs(x = "", 
+       y = "MN:N foci density") +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4, axis_text_angle = 45) +
+  theme(legend.position = "none",
+    plot.margin = unit(c(0.05, 0, 0, 0), "inches")) +
+  geom_text(data = nup_summary, 
+            aes(x = protein, y = 0, label = n), 
+            color = "black", size = 1.5, vjust = -0.2) +
+  annotate("text", x = 2.5, y = 1.15, label = "ns", size = 2.8) + 
+  geom_hline(yintercept = 1, linetype = "dashed", color = "gray", size = 0.3)
+
+# Save plot
+ggsave(filename = file.path(output_dir, "Figure4A_Nup_MN_PN_Ratio.svg"),
+       plot = p_nup,
+       width = 1.75,
+       height = 1.67,
+       dpi = 600)
+
+p_nup
+```
+
+# Figure S3A
+### MN:N nup ratio versus MN volume
+Data: combined_nup_volume_data
+```{r}
+nup_data <- read_csv(here("data","combined_nup_volume_data.csv")) %>%
+  filter(region == "m") %>%
+  mutate(protein = factor(protein, levels = c("nup133", "nup153", "tpr", "crm1")))
+
+# Calculate correlation between MN area and MN:N ratio for each Nup
+# minimum number of non-missing pairs required per group
+min_n <- 3
+
+nup_corr <- nup_data %>%
+  group_by(protein) %>%
+  # keep only groups with enough non-missing pairs
+  filter(!is.na(volume) & !is.na(mn_pn_ratio)) %>%
+  summarise(
+    n_pairs = n(),
+    cor_test = if (n_pairs >= min_n) list(cor.test(volume, mn_pn_ratio,
+                                                   method = "spearman",
+                                                   exact = FALSE)) else list(NA),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    cor_coeff = map_dbl(cor_test, ~ if (is.list(.x)) as.numeric(.x$estimate) else NA_real_),
+    p_value   = map_dbl(cor_test, ~ if (is.list(.x)) .x$p.value else NA_real_)
+  ) %>%
+  dplyr::select(protein, n_pairs, cor_coeff, p_value) %>%
+  add_significance("p_value")  %>%
+  mutate(p_value_formatted = format(p_value, scientific = TRUE, digits = 5))
+
+# Write correlation results to CSV
+write_csv(nup_corr, file.path(output_dir, "FigureS3A_Nup_MN_Volume_Correlation_Stats.csv"))
+
+# Display as kbl
+nup_corr %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Visualize Nup MN volume vs MN:N ratio data ----
+
+p_nup_vol <- ggplot(nup_data, aes(x = volume, y = mn_pn_ratio, color = protein)) +
+  geom_point_rast(size = 0.3, alpha = 0.3) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.5) +
+  stat_cor(aes(color = protein), method = "spearman", size = 2, label.x.npc = 0.25, label.y.npc = 0.35, show.legend = FALSE) +
+  scale_color_manual(values = nup_color, labels = c("Nup133", "Nup153", "Tpr", "CRM1")) +
+  scale_y_continuous(expand = c(0,0)) +
+  coord_cartesian(xlim = c(0, 125), ylim = c(0, 1.25)) +
+  labs(x = "MN volume (µm³)", 
+       y = "MN:N foci density") +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  theme(legend.background = element_rect(fill = NA),
+        legend.text=element_text(size=6), 
+        legend.position = c(0.2, 0.9),
+        legend.title=element_text(size=0),
+        legend.key.size = unit(0.25, "cm"),
+    plot.margin = unit(c(0.05, 0, 0, 0), "inches"))
+
+# Save plot
+ggsave(filename = file.path(output_dir, "FigureS3A_Nup_MN_Volume_vs_MN_PN_Ratio.svg"),
+       plot = p_nup_vol,
+       width = 2,
+       height = 1.67,
+       dpi = 600)
+
+p_nup_vol
+
+
+```
+
+# Figure 4B
+### RCC1 norm mean intensity MN vs nuc
+Data: bulk_rcc1_dmso_methyl_rpe1.csv
+
+```{r}
+rcc1_bulk_int <- read_csv(here("data","bulk_rcc1_dmso_methyl_rpe1.csv")) %>%
+  filter(treatment == "DMSO") %>%
+  mutate(nuclei = factor(nuclei, levels = c("p", "m")))
+
+# Summarize RCC1 data for plotting by nuclei
+rcc1_summary <- rcc1_bulk_int %>%
+  group_by(nuclei, date) %>%
+  summarise(
+    n = n(),
+    median_intensity = median(mean_int, na.rm = TRUE),
+    ci_lower = quantile(mean_int, 0.025, na.rm = TRUE),
+    ci_upper = quantile(mean_int, 0.975, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# Write summary to CSV
+write_csv(rcc1_summary, file.path(output_dir, "Figure4B_RCC1_MN_Nuclei_Intensity_Summary.csv"))
+
+# Display as kbl
+rcc1_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Normalize mean intensity to nuclei median per date
+rcc1_bulk_int <- rcc1_bulk_int %>%
+  group_by(date) %>%
+  mutate(nuc_median = median(mean_int[nuclei == "p"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(norm_mean_int = mean_int / nuc_median)
+
+# Summarize norm_mean_int by nuclei
+rcc1_summary_norm <- rcc1_bulk_int %>%
+  group_by(nuclei) %>%
+  summarise(
+    n = n(),
+    median_intensity = median(norm_mean_int, na.rm = TRUE),
+    ci_lower = quantile(norm_mean_int, 0.025, na.rm = TRUE),
+    ci_upper = quantile(norm_mean_int, 0.975, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# Write summary to CSV
+write_csv(rcc1_summary_norm, file.path(output_dir, "Figure4B_RCC1_MN_Nuclei_Normalized_Intensity_Summary.csv"))
+
+# Display as kbl
+rcc1_summary_norm %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Statistical analysis: wilcoxon test comparing MN vs Nuclei norm_mean_int
+rcc1_stats <- rcc1_bulk_int %>%
+  wilcox_test(norm_mean_int ~ nuclei) %>%
+  add_significance("p") %>%
+  add_xy_position()
+
+# Write statistics to CSV
+write_csv(rcc1_stats, file.path(output_dir, "Figure4B_RCC1_MN_Nuclei_Intensity_Stats.csv"))
+
+# Display as kbl
+rcc1_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Visualize RCC1 MN vs Nuclei intensity data ----
+
+p_rcc1 <- ggplot(rcc1_bulk_int, aes(x = nuclei, y = norm_mean_int, color = nuclei)) +
+  geom_beeswarm_rast(size = 0.3, alpha = 0.2, cex = 1.5) +
+  stat_summary(fun.data = median_cl, color = "black", size = 0.05) +
+  scale_color_manual(values = mn_nuc_color) +
+  scale_y_continuous(limits = c(0, 2), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  stat_pvalue_manual(rcc1_stats, label = "p.signif", label.size = 2.8, bracket.nudge.y = 0.2) +
+  labs(x = "", 
+       y = "Norm. RCC1 mean int.") +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4, axis_text_angle = 0) +
+  theme(legend.position = "none",
+    plot.margin = unit(c(0.05, 0.05, 0.05, 0.05), "inches")) +
+  geom_text(data = rcc1_summary_norm, 
+            aes(x = nuclei, y = 0, label = n), 
+            color = "black", size = 1.5, vjust = -0.5)
+
+# Save plot
+ggsave(filename = file.path(output_dir, "Figure4B_RCC1_MN_Nuclei_Intensity.svg"),
+       plot = p_rcc1,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_rcc1
+```
+
+# Figure S3B
+### Ran MN:Cyto intensity versus MN volume
+Data: ran_composite_volume.xlsx
+```{r}
+# Load data ---
+ran_data_vol <- read_excel(here("data","ran_composite_volume.xlsx"))
+
+# Calculate correlation between MN volume and MN:Cyto ratio
+# minimum number of non-missing pairs required per group
+min_n <- 3
+
+ran_corr <- ran_data_vol %>%
+  # keep only groups with enough non-missing pairs
+  filter(!is.na(Volume) & !is.na(nuc_cyto_ratio)) %>%
+  summarise(
+    n_pairs = n(),
+    cor_test = if (n_pairs >= min_n) list(cor.test(Volume, nuc_cyto_ratio,
+                                                   method = "spearman",
+                                                   exact = FALSE)) else list(NA),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    cor_coeff = map_dbl(cor_test, ~ if (is.list(.x)) as.numeric(.x$estimate) else NA_real_),
+    p_value   = map_dbl(cor_test, ~ if (is.list(.x)) .x$p.value else NA_real_)
+  ) %>%
+  dplyr::select(n_pairs, cor_coeff, p_value) %>%
+  add_significance("p_value")
+
+# Write correlation results to CSV
+write_csv(ran_corr, file.path(output_dir, "FigureS3B_Ran_MN_Volume_Correlation_Stats.csv"))
+
+# Display as kbl
+ran_corr %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Visualize Ran MN volume vs MN:Cyto ratio data ----
+p_ran_data_vol <- ggplot(ran_data_vol, aes(x = Volume, y = nuc_cyto_ratio)) +
+  geom_point_rast(size = 0.3, alpha = 0.3, color = mn_nuc_color[1]) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.5, color = mn_nuc_color[3]) +
+  stat_cor(method = "spearman", size = 2, label.x.npc = 0.45, label.y.npc = 0) +
+  scale_y_continuous(expand = c(0,0)) +
+  coord_cartesian(xlim = c(0, 130), ylim = c(0, 7)) +
+  labs(x = "MN volume (µm³)", 
+       y = "Ran MN:Cyto ratio") +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  theme(legend.position = "none",
+    plot.margin = unit(c(0.05, 0.0, 0, 0.05), "inches"))
+
+# Save plot
+ggsave(filename = file.path(output_dir, "FigureS3B_Ran_MN_Volume_vs_MN_Cyto_Ratio.svg"),
+       plot = p_ran_data_vol,
+       width = 1.5,
+       height = 1.67,
+       dpi = 600)
+
+p_ran_data_vol
+```
+
+# Figure S3C
+### RCC1 MN int versus MN area
+Data: bulk_rcc1_dmso_methyl_rpe1.csv
+```{r}
+rcc1_bulk_int <- read_csv(here("data","bulk_rcc1_dmso_methyl_rpe1.csv")) %>%
+  filter(treatment == "DMSO") %>%
+  mutate(nuclei = factor(nuclei, levels = c("p", "m")))
+
+rcc1_bulk_mn <- rcc1_bulk_int %>%
+  filter(nuclei == "m") %>%
+  # Remove outlier
+  filter(area < 50)
+
+# Calculate correlation between MN area and MN:N ratio for each Nup
+# minimum number of non-missing pairs required per group
+min_n <- 3
+
+rcc1_bulk_mn_corr <- rcc1_bulk_mn %>%
+  # keep only groups with enough non-missing pairs
+  filter(!is.na(area) & !is.na(mean_int)) %>%
+  summarise(
+    n_pairs = n(),
+    cor_test = if (n_pairs >= min_n) list(cor.test(area, mean_int,
+                                                   method = "spearman",
+                                                   exact = FALSE)) else list(NA),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    cor_coeff = map_dbl(cor_test, ~ if (is.list(.x)) as.numeric(.x$estimate) else NA_real_),
+    p_value   = map_dbl(cor_test, ~ if (is.list(.x)) .x$p.value else NA_real_)
+  ) %>%
+  dplyr::select(n_pairs, cor_coeff, p_value) %>%
+  add_significance("p_value")
+
+# Write correlation results to CSV
+write_csv(rcc1_bulk_mn_corr, file.path(output_dir, "FigureS3C_RCC1_MN_Area_Correlation_Stats.csv"))
+
+# Display as kbl
+rcc1_bulk_mn_corr %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+```{r}
+# Visualize RCC1 MN area vs MN intensity data ----
+p_rcc1_area <- ggplot(rcc1_bulk_mn, aes(x = area, y = mean_int)) +
+  geom_point_rast(size = 0.3, alpha = 0.3, color = "darkgray") +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.5, color = mn_nuc_color[3]) +
+  stat_cor(method = "spearman", size = 2, label.x.npc = 0.6, label.y.npc = 0.95) +
+  scale_y_continuous(limits = c(0, 160), expand = c(0,0)) +
+  scale_x_continuous(limits = c(0, 50), expand = c(0,0)) +
+  #coord_cartesian(xlim = c(0, 150), ylim = c(0, 230)) +
+  labs(x = "MN area (µm²)", 
+       y = "RCC1 mean int.") +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  theme(legend.position = "none",
+    plot.margin = unit(c(0.05, 0.0, 0, 0.05), "inches"))
+
+# Save plot
+ggsave(filename = file.path(output_dir, "FigureS3C_RCC1_MN_Area_vs_MN_Intensity.svg"),
+       plot = p_rcc1_area,
+       width = 1.67,
+       height = 1.67,
+       dpi = 600)
+
+p_rcc1_area
+```
+
+# Figure S3D
+### U2OS RCC1 mn intensity MN vs nuc
+Data: U2OS_RCC1_bulk.xlsx
+```{r}
+u2os_rcc1_int <- read_excel(here("data","U2OS_RCC1_bulk.xlsx")) %>%
+  mutate(nuclei = factor(nuclei, levels = c("p", "m")))
+
+# Summarize RCC1 data for plotting by nuclei
+u2os_rcc1_summary <- u2os_rcc1_int %>%
+  group_by(nuclei, date) %>%
+  summarise(
+    n = n(),
+    median_intensity = median(mean, na.rm = TRUE),
+    ci_lower = quantile(mean, 0.025, na.rm = TRUE),
+    ci_upper = quantile(mean, 0.975, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# Write summary to CSV
+write_csv(u2os_rcc1_summary, file.path(output_dir, "Figure_S3D_U2OS_RCC1_MN_Nuclei_Intensity_Summary.csv"))
+
+# Display as kbl
+u2os_rcc1_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+```{r}
+# Normalize mean intensity to nuclei median per date
+u2os_rcc1_int <- u2os_rcc1_int %>%
+  group_by(date) %>%
+  mutate(nuc_median = median(mean[nuclei == "p"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(norm_mean_int = mean / nuc_median)
+
+# Summarize norm_mean_int by nuclei
+u2os_rcc1_summary_norm <- u2os_rcc1_int %>%
+  group_by(nuclei) %>%
+  summarise(
+    n = n(),
+    median_intensity = median(norm_mean_int, na.rm = TRUE),
+    ci_lower = quantile(norm_mean_int, 0.025, na.rm = TRUE),
+    ci_upper = quantile(norm_mean_int, 0.975, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# Write summary to CSV
+write_csv(u2os_rcc1_summary_norm, file.path(output_dir, "Figure_S3D_U2OS_RCC1_MN_Nuclei_Normalized_Intensity_Summary.csv"))
+
+# Display as kbl
+u2os_rcc1_summary_norm %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Statistical analysis: wilcoxon test comparing MN vs Nuclei
+u2os_rcc1_stats <- u2os_rcc1_int %>%
+  wilcox_test(norm_mean_int ~ nuclei) %>%
+  add_significance("p") %>%
+  add_xy_position()
+
+# Write statistics to CSV
+write_csv(u2os_rcc1_stats, file.path(output_dir, "Figure_S3D_U2OS_RCC1_MN_Nuclei_Norm_Intensity_Stats.csv"))
+
+# Display as kbl
+u2os_rcc1_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Visualize U2OS RCC1 MN vs Nuclei intensity data ----
+p_u2os_rcc1 <- ggplot(u2os_rcc1_int, aes(x = nuclei, y = norm_mean_int, color = nuclei)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.2, cex = 1.5) +
+  stat_summary(fun.data = median_cl, color = "black", size = 0.05) +
+  scale_color_manual(values = mn_nuc_color) +
+  scale_y_continuous(limits = c(0, 2.2), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Nuc", "MN")) +
+  stat_pvalue_manual(u2os_rcc1_stats, label = "p.signif", label.size = 2.8) +
+  labs(x = "", 
+       y = "Norm. RCC1 mean int.") +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  theme(legend.position = "none",
+    plot.margin = unit(c(0.05, 0.05, 0.05, 0.05), "inches")) +
+  geom_text(data = u2os_rcc1_summary_norm, 
+            aes(x = nuclei, y = 0, label = n), 
+            color = "black", size = 1.5, vjust = -0.5)
+
+# Save plot
+ggsave(filename = file.path(output_dir, "FigureS3D_U2OS_RCC1_MN_Nuclei_Intensity.svg"),
+       plot = p_u2os_rcc1,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_u2os_rcc1
+```
+
+# Figure S3F
+### Proportion expressing FLAG
+Data: MNFinder_FLAG_classified.csv
+```{r}
+flag_data <- read_csv(here("data","MNFinder_FLAG_classified.csv")) %>%
+  filter(RCC1 != "Mut") %>%
+  mutate(Doxy = factor(Doxy, levels = c("Control", "RCC1-H2A")))
+
+# Create summary table of proportion of cells expressing FLAG in each Doxy condition
+flag_data_summary <- flag_data %>%
+  group_by(Doxy) %>%
+  summarise(n = n(),
+            n_FLAG_pos = sum(Expression == "yes"),
+            n_FLAG_neg = sum(Expression == "no")) %>%
+  mutate(Prop_FLAG_pos = n_FLAG_pos/n,
+         Prop_FLAG_neg = n_FLAG_neg/n)
+
+# Write summary to CSV
+write_csv(flag_data_summary, file.path(output_dir, "FigureS3F_FLAG_Expression_Proportion_Summary.csv"))
+
+# Display as kbl
+flag_data_summary %>%
+kable() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Statistical analysis: Fisher's exact test comparing FLAG expression between Doxy conditions
+stat_test_flag <- flag_data %>%
+  group_by(Doxy, Expression) %>%
+  summarise(n = n()) %>%
+  pivot_wider(names_from = Expression, values_from = n, values_fill = 0) %>%
+  ungroup() %>%
+  dplyr::select(-Doxy) %>%
+  as.data.frame() %>%
+  fisher.test()
+
+p_value <- stat_test_flag$p.value
+
+stat_test_flag_results <- data.frame(
+  group1 = "Control",
+  group2 = "RCC1-H2A",
+  p = p_value,
+  p.signif = case_when(
+    p_value < 0.001 ~ "***",
+    p_value < 0.01 ~ "**",
+    p_value < 0.05 ~ "*",
+    TRUE ~ "ns"
+  ),
+  y.position = 0.9  # Adjust as needed
+)
+
+# Write statistics to CSV
+write.csv(stat_test_flag_results, file.path(output_dir, "FigureS3F_FLAG_expression_chi_squared_results.csv"))
+
+# Display as kbl
+stat_test_flag_results %>%
+kable() %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Replicate values
+
+flag_data_summary_rep <- flag_data %>%
+  group_by(Doxy, Replicate) %>%
+  summarise(n = n(),
+            n_FLAG_pos = sum(Expression == "yes"),
+            n_FLAG_neg = sum(Expression == "no")) %>%
+  mutate(Prop_FLAG_pos = n_FLAG_pos/n,
+         Prop_FLAG_neg = n_FLAG_neg/n) %>%
+  ungroup()
+
+# Visualize proportion of FLAG positive cells in each Doxy condition as a bar plot (population average) with replicates as dots and  error bars representing SEM
+
+p_flag <- ggplot() +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0.05), "inches")
+  ) +
+  geom_bar(data = flag_data_summary, aes(x = Doxy, y = Prop_FLAG_pos, fill = Doxy), stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_beeswarm(data = flag_data_summary_rep, aes(x = Doxy, y = Prop_FLAG_pos), size = 1, color = "darkgray", alpha = 0.8) +
+  labs(
+    title = "",
+    x = "",
+    y = "Proportion FLAG positive"
+  ) +
+  scale_fill_manual(values = bulk_rupt_drug) +
+  scale_y_continuous(limits = c(0, 1), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Ctrl", "RCC1-\nH2A")) +
+  geom_text(data = flag_data_summary, aes(x = Doxy, y = 0, label = n), vjust = -0.5, color = "black", size = 1.5) +
+  stat_pvalue_manual(stat_test_flag_results, label = "p.signif", label.size = 2.8, tip.length = 0.01)
+
+# Save plot ---
+ggsave(
+  filename = file.path(output_dir, "FigureS3F_FLAG_Expression_Proportion.svg"),
+  plot = p_flag,
+  width = 1.25,
+  height = 1.67,
+  dpi = 600
+)
+
+p_flag
+
+```
+
+# Figure 4C 
+### RCC1 intensity in FLAG+ vs FLAG- nuc and MN
+Data: RCC1 met MNFinder/RCC1 in intact MN_visual.csv
+```{r}
+# Load data ---
+rcc1_flag_int <- read_csv(here("data","RCC1 in intact MN_visual.csv")) %>%
+  filter(Met == "None")
+
+# Rename columns for clarity
+rcc1_flag_int <- rcc1_flag_int %>%
+  rename(RCC1_mean_intensity_MN = intensity_mean.1_mn,
+         RCC1_mean_intensity_N = intensity_mean.1_nuc)
+
+# Format data so that RCC1_mean_intensity values are in their own column with label "Object" of MN or N
+rcc1_flag_int_long <- rcc1_flag_int %>%
+  pivot_longer(cols = c(RCC1_mean_intensity_MN, RCC1_mean_intensity_N), names_to = "Object", values_to = "RCC1_mean_intensity") %>%
+  mutate(Object = ifelse(Object == "RCC1_mean_intensity_MN", "MN", "N"))
+
+# Make column id for stat testing
+rcc1_flag_int_long <- rcc1_flag_int_long %>%
+  mutate(Doxy_obj = paste(Doxy, Object, sep = "_")) %>%
+  mutate(Doxy_obj = factor(Doxy_obj, levels = c("Control_N", "RCC1-H2A_N", "Control_MN", "RCC1-H2A_MN")))
+
+# Summarize RCC1 intensity values for MN and N in each Doxy condition
+rcc1_flag_int_summary <- rcc1_flag_int_long %>%
+  group_by(Doxy_obj, Date) %>%
+  summarise(n = n(), RCC1_mean_intensity_median = median(RCC1_mean_intensity), 
+            RCC1_mean_intensity_sd = sd(RCC1_mean_intensity)) %>%
+  mutate(RCC1_mean_intensity_sem = RCC1_mean_intensity_sd/sqrt(n))
+
+# Write summary to CSV
+write_csv(rcc1_flag_int_summary, file.path(output_dir, "Figure4C_RCC1_FLAG_Intensity_Summary.csv"))
+
+# Display as kbl
+rcc1_flag_int_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Normalize RCC1 intensity to Control_N median per replicate
+rcc1_flag_int_long <- rcc1_flag_int_long %>%
+  group_by(Replicate) %>%
+  mutate(Control_N_median = median(RCC1_mean_intensity[Doxy_obj == "Control_N"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(norm_RCC1_mean_intensity = RCC1_mean_intensity / Control_N_median)
+
+# Summarize normalized RCC1 intensity values for MN and N in each Doxy condition
+rcc1_flag_int_summary <- rcc1_flag_int_long %>%
+  group_by(Doxy_obj) %>%
+  summarise(n = n(), norm_RCC1_mean_intensity_median = median(norm_RCC1_mean_intensity), 
+            norm_RCC1_mean_intensity_sd = sd(norm_RCC1_mean_intensity)) %>%
+  mutate(norm_RCC1_mean_intensity_sem = norm_RCC1_mean_intensity_sd/sqrt(n))
+
+# Write normalized summary to CSV
+write_csv(rcc1_flag_int_summary, file.path(output_dir, "Figure4C_RCC1_FLAG_Normalized_Intensity_Summary.csv"))
+
+# Display as kbl
+rcc1_flag_int_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Statistical analysis: kw followed by Dunn's comparison to Control_N values
+rcc1_flag_int_kw <- rcc1_flag_int_long %>%
+  kruskal_test(norm_RCC1_mean_intensity ~ Doxy_obj)
+
+if(rcc1_flag_int_kw$p < 0.05){
+  rcc1_flag_int_stats <- rcc1_flag_int_long %>%
+    dunn_test(norm_RCC1_mean_intensity ~ Doxy_obj, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  rcc1_flag_int_stats <- rcc1_flag_int_kw
+}
+
+# Write statistics to CSV
+write_csv(rcc1_flag_int_stats, file.path(output_dir, "Figure4C_RCC1_FLAG_Norm_Intensity_Stats.csv"))
+
+# Display as kbl
+rcc1_flag_int_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+```{r}
+# Visualize RCC1 intensity values as a beeswarm plot with median and 95% CI, with Doxy_obj on x-axis
+
+p_RCC1_oe_int <- ggplot(rcc1_flag_int_long, aes(x = Doxy_obj, y = norm_RCC1_mean_intensity, color = Object)) +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  scale_color_manual(values = c("#4A9B8E","#5E5E5E")) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0.05), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.1, cex = 0.25) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. RCC1 mean int."
+  ) +
+  scale_y_continuous(limits = c(0, 11), expand = c(0, 0)) +
+  stat_pvalue_manual(rcc1_flag_int_stats, label = "p.adj.signif", label.size = 2.8, tip.length = 0.01) +
+  scale_x_discrete(limits = c("Control_N", "RCC1-H2A_N", "Control_MN", "RCC1-H2A_MN"), 
+                   labels = c("Ctrl\nNuc", "RCC1-\nH2A\nNuc", "Ctrl\nMN", "RCC1-\nH2A\nMN")) +
+  geom_text(data = rcc1_flag_int_summary, aes(x = Doxy_obj, y = 0, label = n), vjust = -0.5, color = "black", size = 1.5)
+
+# Save plot ---
+ggsave(
+  filename = file.path(output_dir, "Figure4C_RCC1_FLAG_Intensity.svg"),
+  plot = p_RCC1_oe_int,
+  width = 2,
+  height = 1.67,
+  dpi = 600
+)
+
+p_RCC1_oe_int
+```
+
+# Figure 4D
+### RCC1 intensity MN:N ratio in FLAG
+df: rcc1_flag_int_long from RCC1 in intact MN_visual.csv
+```{r}
+# Filter for m objects
+rcc1_flag_mn <- rcc1_flag_int_long %>%
+  filter(Object == "MN")
+
+# Summarize MNtoN_RCC1 by Doxy
+rcc1_flag_mn_summary <- rcc1_flag_mn %>%
+  group_by(Doxy) %>%
+  summarise(
+    n = n(),
+    median_intensity = median(MNtoN_RCC1, na.rm = TRUE))
+
+# Write summary to CSV
+write_csv(rcc1_flag_mn_summary, file.path(output_dir, "Figure4D_RCC1_FLAG_MN_Intensity_Summary.csv"))
+
+# Display as kbl
+rcc1_flag_mn_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+```{r}
+# Statistical analysis: wilcoxon test comparing MNtoN_RCC1 between Doxy conditions
+rcc1_flag_mn_stats <- rcc1_flag_mn %>%
+  wilcox_test(MNtoN_RCC1 ~ Doxy) %>%
+  add_significance("p") %>%
+  add_xy_position()
+
+# Write statistics to CSV
+write_csv(rcc1_flag_mn_stats, file.path(output_dir, "Figure4D_RCC1_FLAG_MN_Intensity_Stats.csv"))
+
+# Display as kbl
+rcc1_flag_mn_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Visualize RCC1 MN:N ratio data ----
+p_rcc1_flag_mn <- ggplot(rcc1_flag_mn, aes(x = Doxy, y = MNtoN_RCC1, color = Doxy)) +
+  geom_beeswarm_rast(size = 0.2, alpha = 0.1, cex = 0.45) +
+  stat_summary(fun.data = median_cl, color = "black", size = 0.05) +
+  scale_color_manual(values = bulk_rupt_drug) +
+  scale_y_continuous(limits = c(0, 8), expand = c(0,0)) +
+  scale_x_discrete(labels = c("Ctrl", "RCC1-\nH2A")) +
+  stat_pvalue_manual(rcc1_flag_mn_stats, label = "p.signif", label.size = 2.8, bracket.nudge.y = 0.2) +
+  labs(x = "", 
+       y = "RCC1 MN:N ratio") +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  theme(legend.position = "none",
+    plot.margin = unit(c(0.05, 0.05, 0.05, 0.05), "inches")) +
+  geom_text(data = rcc1_flag_mn_summary, 
+            aes(x = Doxy, y = 0, label = n), 
+            color = "black", size = 1.5, vjust = -0.5) +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "darkgray")
+
+# Save plot
+ggsave(filename = file.path(output_dir, "Figure4D_RCC1_FLAG_MN_N_Intensity.svg"),
+       plot = p_rcc1_flag_mn,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_rcc1_flag_mn
+
+```
+
+# Figure 4E
+### Initial Export Rate RCC1 oe
+Data: RCC1 LEXY/R1-3 analyses_ier_filt_20s.csv
+Units are au/m
+```{r}
+RCC1_ier <- read_csv("data/R1-3 analyses_ier_filt_20s.csv") %>%
+  filter(RCC1 != "Mut") %>%
+  mutate(Doxy = ifelse(Doxy == 0, "Control", "RCC1-H2A")) %>%
+  mutate(Test_Name= paste(Object, Doxy, sep = "_")) %>%
+  mutate(Doxy = factor(Doxy, levels = c("Control", "RCC1-H2A")),
+         Object = factor(Object, levels = c("N", "MN")),
+         Test_Name = factor(Test_Name, levels = c("N_Control", "N_RCC1-H2A", "MN_Control", "MN_RCC1-H2A")))
+
+# Summarize IER_xy_slope values for MN and N in each Doxy condition
+RCC1_ier_summary <- RCC1_ier %>%
+  group_by(Test_Name) %>%
+  summarise(n = n(), IER_xy_slope_median = median(IER_xy_slope), 
+            IER_xy_slope_sd = sd(IER_xy_slope)) %>%
+  mutate(IER_xy_slope_sem = IER_xy_slope_sd/sqrt(n))
+
+# Write summary to CSV
+write_csv(RCC1_ier_summary, file.path(output_dir, "Figure4E_RCC1_OE_IER_Summary.csv"))
+
+# Display as kbl
+RCC1_ier_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Stats redo: kw followed by Dunn's comparison to Control values
+rcc1_ier_kw <- RCC1_ier %>%
+  kruskal_test(IER_xy_slope ~ Test_Name)
+
+if(rcc1_ier_kw$p < 0.05){
+  stat_test_RCC1_ier <- RCC1_ier %>%
+    dunn_test(IER_xy_slope ~ Test_Name, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  stat_test_RCC1_ier <- rcc1_ier_kw
+}
+
+# Write statistics to CSV
+write_csv(stat_test_RCC1_ier, file.path(output_dir, "Figure4E_RCC1_OE_IER_Stats_Dunns.csv"))
+
+# Display as kbl
+stat_test_RCC1_ier %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Calculate effect size (Cohen's d) for RCC1 IER between Control and RCC1-H2A for N and MN separately
+
+rcc1_ier_effect_size <- RCC1_ier %>%
+  group_by(Object) %>%
+  cohens_d(IER_xy_slope ~ Doxy, var.equal = FALSE) %>%
+  dplyr::select(Object, effsize, magnitude)
+
+# Write effect size results to CSV
+write_csv(rcc1_ier_effect_size, file.path(output_dir, "Figure4E_RCC1_OE_IER_Effect_Size.csv"))
+
+# Display as kbl
+rcc1_ier_effect_size %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Visualize RCC1 IER data ----
+p_RCC1_ier <- ggplot(RCC1_ier, aes(x = Test_Name, y = IER_xy_slope, color = Object)) +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  scale_color_manual(values = bulk_rupt_drug) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0.05), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.5, alpha = 0.5, cex = 1) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "darkgray") +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "Initial export rate (au/m)"
+  ) +
+  stat_pvalue_manual(stat_test_RCC1_ier, label = "p.signif", step.increase = 0.15, label.size = 2.8, tip.length = 0.01, bracket.nudge.y = 10) +
+  scale_y_continuous(limits = c(-400, 400)) +
+  scale_x_discrete(limits = c("N_Control", "N_RCC1-H2A", "MN_Control", "MN_RCC1-H2A"), 
+                   labels = c("Ctrl\nNuc", "RCC1-\nH2A\nNuc", "Ctrl\nMN", "RCC1-\nH2A\nMN")) +
+  geom_text(data = RCC1_ier_summary, aes(x = Test_Name, y = -400, label = n), color = "black", size = 1.5) 
+
+# Save plot ---
+ggsave(
+  filename = file.path(output_dir, "Figure4E_RCC1_OE_IER.svg"),
+  plot = p_RCC1_ier,
+  width = 2,
+  height = 1.67,
+  dpi = 600
+)
+
+p_RCC1_ier
+```
+
+
+# Figure 4E(right)
+### RCC1 OE IIR
+Data: RCC1 LEXY/R1-3 analyses_iir_filt_20s.csv
+```{r}
+# Load data ---
+RCC1_iir <- read_csv("data/R1-3 analyses_iir_filt_20s.csv") %>%
+  filter(RCC1 != "Mut") %>%
+  mutate(Doxy = ifelse(Doxy == 0, "Control", "RCC1-H2A")) %>%
+  mutate(Test_Name= paste(Object, Doxy, sep = "_")) %>%
+  mutate(Doxy = factor(Doxy, levels = c("Control", "RCC1-H2A")),
+         Object = factor(Object, levels = c("N", "MN")),
+         Test_Name = factor(Test_Name, levels = c("N_Control", "N_RCC1-H2A", "MN_Control", "MN_RCC1-H2A"))) %>%
+  # Remove data where IIR is less than 1
+  filter(IIR >= 1)
+
+# Summarize IIR values for MN and N in each Doxy condition
+RCC1_iir_summary <- RCC1_iir  %>%
+  group_by(Test_Name) %>%
+  summarise(n = n(), 
+            IIR_median = median(IIR), 
+            IIR_sd = sd(IIR)) %>%
+  mutate(IIR_sem = IIR_sd/sqrt(n))
+
+# Write summary to CSV
+write_csv(RCC1_iir_summary, file.path(output_dir, "Figure4E_RCC1_OE_IIR_Summary.csv"))
+
+# Display as kbl
+RCC1_iir_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+```{r}
+# Stats redo: kw followed by Dunn's comparison
+rcc1_iir_kw <- RCC1_iir %>%
+  kruskal_test(IIR ~ Test_Name)
+
+if(rcc1_iir_kw$p < 0.05){
+  stat_test_RCC1_iir <- RCC1_iir %>%
+    dunn_test(IIR ~ Test_Name, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  stat_test_RCC1_iir <- rcc1_iir_kw
+}
+
+# Write statistics to CSV
+write_csv(stat_test_RCC1_iir, file.path(output_dir, "Figure4E_RCC1_OE_IIR_Stats_Dunns.csv"))
+
+# Display as kbl
+stat_test_RCC1_iir %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Visualize RCC1 IIR data ----
+p_RCC1_iir <- ggplot(RCC1_iir, aes(x = Test_Name, y = IIR, color = Object)) +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  scale_color_manual(values = bulk_rupt_drug) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0.05), "inches")
+  ) +
+  geom_beeswarm_rast(size = 0.5, alpha = 0.5, cex = 1) +
+  scale_y_continuous(limits = c(0, 240), expand = c(0, 0)) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "Initial import rate (au/m)"
+  ) +
+  scale_x_discrete(limits = c("N_Control", "N_RCC1-H2A", "MN_Control", "MN_RCC1-H2A"), 
+                   labels = c("Ctrl\nNuc", "RCC1-\nH2A\nNuc", "Ctrl\nMN", "RCC1-\nH2A\nMN")) +
+  geom_text(data = RCC1_iir_summary, aes(x = Test_Name, y = 0, label = n), color = "black", size = 1.5, vjust = -0.5) +
+  annotate("text", x = 2.5, y = 235, label = "ns", size = 2.8)
+  
+# Save plot ---
+ggsave(
+  filename = file.path(output_dir, "Figure4E_RCC1_OE_IIR.svg"),
+  plot = p_RCC1_iir,
+  width = 2,
+  height = 1.67,
+  dpi = 600
+)
+
+p_RCC1_iir
+```
+
+# Figure S3G
+### RCC1 OE H3K27Ac intensity
+Data: RCC1 met MNFinder/MN integrity classified_visual_RCC1_met.csv
+```{r}
+# Load H3K27Ac data and filter for Met = 0
+df_h3k27ac<- read_csv("data/MN integrity classified_visual_RCC1_met.csv") %>%
+  filter(Met == "None",
+         MN_integrity == "intact") %>%
+  # rename columns with "intensity_mean.3_" to H3K27Ac_mean
+  rename(H3K27Ac_mean_mn = 'intensity_mean.3_mn',
+         H3K27Ac_mean_nuc = 'intensity_mean.3_nuc') %>%
+  dplyr::select(image_nuc, cell_label_nuc, mn_label_mn, area_mn, Date, Replicate, Doxy, H3K27Ac_mean_mn, H3K27Ac_mean_nuc, Expression, MNtoN_H3K27Ac)
+
+# Pivot table so that H3K27Ac_mean values for MN and N are in a single column with Object column indicating MN or N
+
+df_h3k27ac_long <- df_h3k27ac %>%
+  pivot_longer(cols = c(H3K27Ac_mean_mn, H3K27Ac_mean_nuc), names_to = "Object", values_to = "H3K27Ac_mean") %>%
+  mutate(Object = ifelse(Object == "H3K27Ac_mean_mn", "MN", "N")) %>%
+  # add a Doxy_Obj column for statistics
+  mutate(Doxy_Obj = paste(Doxy, Object, sep = "_")) %>%
+  # set factors for Doxy_Obj
+  mutate(Doxy_Obj = factor(Doxy_Obj, levels = c("Control_N", "RCC1-H2A_N", "Control_MN", "RCC1-H2A_MN"))) %>%
+  mutate(Object = factor(Object, levels = c("N", "MN")))
+
+# Summarize H3K27Ac mean intensity in nuc and MN for each Doxy condition
+df_h3k27ac_summary <- df_h3k27ac_long %>%
+  group_by(Doxy_Obj, Date) %>%
+  summarise(n = n(),
+            H3K27Ac_mean_median = median(H3K27Ac_mean),
+            H3K27Ac_mean_sd = sd(H3K27Ac_mean)) %>%
+  mutate(H3K27Ac_mean_sem = H3K27Ac_mean_sd/sqrt(n)) %>%
+  mutate(H3K27Ac_mean_ci_lower = H3K27Ac_mean_median - qt(1-0.05/2, n-1)*H3K27Ac_mean_sem) %>%
+  mutate(H3K27Ac_mean_ci_upper = H3K27Ac_mean_median + qt(1-0.05/2, n-1)*H3K27Ac_mean_sem)
+
+# Write summary to CSV
+write_csv(df_h3k27ac_summary, file.path(output_dir, "FigureS3G_H3K27Ac_Intensity_Summary.csv"))
+
+kable(df_h3k27ac_summary, digits = 3) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Normalize H3K27Ac mean intensity values to median of Control_N within each date
+
+df_h3k27ac_long <- df_h3k27ac_long %>%
+  group_by(Date) %>%
+  mutate(median_control_n = median(H3K27Ac_mean[Doxy_Obj == "Control_N"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(H3K27Ac_mean_norm = H3K27Ac_mean / median_control_n)
+
+# Summarize normalized H3K27Ac mean intensity in nuc and MN for each Doxy condition
+
+df_h3k27ac_summary_norm <- df_h3k27ac_long %>%
+  group_by(Doxy_Obj) %>%
+  summarise(n = n(),
+            H3K27Ac_mean_norm_median = median(H3K27Ac_mean_norm),
+            H3K27Ac_mean_norm_sd = sd(H3K27Ac_mean_norm))
+
+# Write summary to CSV
+write_csv(df_h3k27ac_summary_norm, file.path(output_dir, "FigureS3G_H3K27Ac_Intensity_Normalized_Summary.csv"))
+
+kable(df_h3k27ac_summary_norm, digits = 3) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+
+```{r}
+# Calculate statistical significance of difference in H3K27Ac norm mean intensity between all 4 groups using k-w test followed by Dunns if significant
+
+kw_test_h3k27ac <- df_h3k27ac_long %>%
+  kruskal_test(H3K27Ac_mean_norm ~ Doxy_Obj)
+
+if(kw_test_h3k27ac$p < 0.05){
+  stat_test_h3k27ac <- df_h3k27ac_long %>%
+    dunn_test(H3K27Ac_mean_norm ~ Doxy_Obj, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  stat_test_h3k27ac <- kw_test_h3k27ac
+}
+
+# Write statistics to CSV
+write_csv(stat_test_h3k27ac, file.path(output_dir, "FigureS3G_H3K27Ac_Norm_Intensity_Stats.csv"))
+
+kable(stat_test_h3k27ac, digits = 3) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+```{r}
+# Calculate effect size (Cohen's d) for H3K27Ac norm_mean intensity between each Object group (N vs MN) within each Doxy condition
+
+# Usage:
+results <- calculate_effect_size(df_h3k27ac_long, 
+                                 object_var = "Object",
+                                 test_var = "H3K27Ac_mean_norm")
+
+# Write effect size result to CSV
+effect_size_h3k27ac <- results %>%
+  filter(!is.na(cohens_d))
+write_csv(effect_size_h3k27ac, file.path(output_dir, "FigureS3G_H3K27Ac_Intensity_Effect_Size.csv"))
+
+# Display as kbl
+effect_size_h3k27ac %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+```{r}
+# Visualize H3K27Ac mean intensity as a beeswarm plot with median and 95% CI, with Doxy and Object on x-axis
+
+p_h3k27ac <- ggplot(df_h3k27ac_long, aes(x = Doxy_Obj, y = H3K27Ac_mean_norm, color = Object)) +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  scale_color_manual(values = bulk_rupt_drug) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  ) +
+  geom_beeswarm_rast(alpha = 0.02, size = 0.2, cex = 0.4) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black", position = position_dodge(width = 0.5)) +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. H3K27Ac mean int."
+  ) +
+  scale_y_continuous(limits = c(0, 6), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Ctrl\nNuc", "RCC1-\nH2A\nNuc", "Ctrl\nMN", "RCC1-\nH2A\nMN")) +
+  stat_pvalue_manual(stat_test_h3k27ac, label = "p.adj.signif", label.size = 2.8, tip.length = 0.01, step.increase = 0.1) +
+  geom_text(data = df_h3k27ac_summary_norm, aes(x = Doxy_Obj, y = 0, label = n, group = Doxy_Obj), position = position_dodge(width = 0.5), vjust = -0.5, color = "black", size = 1.5)
+
+# Save plot ---
+ggsave(
+  filename = file.path(output_dir, "FigureS3G_H3K27Ac_Intensity.svg"),
+  plot = p_h3k27ac,
+  width = 2,
+  height = 1.67,
+  dpi = 600
+)
+
+p_h3k27ac
+```
+
+# Figure S3H
+### RCC1 OE H3K27me3 intensity
+Data: RCC1 met MNFinder/MNFinder_filtered_FLAG_classified.csv
+
+```{r}
+# Load H3K27me3 data
+df_h3k27me3<- read_csv("data/MN integrity classified_visual_RCC1_met.csv") %>%
+  # rename columns with "intensity_mean.2_" to H3K27me3_mean
+  rename(H3K27me3_mean_mn = 'intensity_mean.2_mn',
+         H3K27me3_mean_nuc = 'intensity_mean.2_nuc') %>%
+  dplyr::select(image_nuc, cell_label_nuc, mn_label_mn, area_mn, Date, Replicate, Doxy, H3K27me3_mean_mn, H3K27me3_mean_nuc, Expression)
+
+# Pivot table so that H3K27me3_mean values for MN and N are in a single column with Object column indicating MN or N
+df_h3k27me3_long <- df_h3k27me3 %>%
+  pivot_longer(cols = c(H3K27me3_mean_mn, H3K27me3_mean_nuc), names_to = "Object", values_to = "H3K27me3_mean") %>%
+  mutate(Object = ifelse(Object == "H3K27me3_mean_mn", "MN", "N")) %>%
+  # add a Doxy_Obj column for statistics
+  mutate(Doxy_Obj = paste(Doxy, Object, sep = "_")) %>%
+  # set factors for Doxy_Obj
+  mutate(Doxy_Obj = factor(Doxy_Obj, levels = c("Control_N", "RCC1-H2A_N", "Control_MN", "RCC1-H2A_MN")),
+         Object = factor(Object, levels = c("N", "MN")))
+
+# Summarize H3K27me3 mean intensity in nuc and MN for each Doxy condition
+df_h3k27me3_summary <- df_h3k27me3_long %>%
+  group_by(Doxy_Obj, Date) %>%
+  summarise(n = n(),
+            H3K27me3_mean_median = median(H3K27me3_mean),
+            H3K27me3_mean_sd = sd(H3K27me3_mean)) %>%
+  mutate(H3K27me3_mean_sem = H3K27me3_mean_sd/sqrt(n)) %>%
+  mutate(H3K27me3_mean_ci_lower = H3K27me3_mean_median - qt(1-0.05/2, n-1)*H3K27me3_mean_sem) %>%
+  mutate(H3K27me3_mean_ci_upper = H3K27me3_mean_median + qt(1-0.05/2, n-1)*H3K27me3_mean_sem)
+
+# Write summary to CSV
+write_csv(df_h3k27me3_summary, 
+          file.path(output_dir, "FigureS3H_H3K27me3_Intensity_Summary.csv"))
+
+# Display as kbl
+kable(df_h3k27me3_summary, digits = 3) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+
+```{r}
+# Normalize H3K27me3 mean intensity values to median of Control_N within each date
+
+df_h3k27me3_long <- df_h3k27me3_long %>%
+  group_by(Date) %>%
+  mutate(median_control_n = median(H3K27me3_mean[Doxy_Obj == "Control_N"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(H3K27me3_mean_norm = H3K27me3_mean / median_control_n)
+
+# Summarize normalized H3K27me3 mean intensity in nuc and MN for each Doxy condition
+
+df_h3k27me3_summary_norm <- df_h3k27me3_long %>%
+  group_by(Doxy_Obj) %>%
+  summarise(n = n(),
+            H3K27me3_mean_norm_median = median(H3K27me3_mean_norm),
+            H3K27me3_mean_norm_sd = sd(H3K27me3_mean_norm))
+
+# Write summary to CSV
+write_csv(df_h3k27me3_summary_norm, 
+          file.path(output_dir, "FigureS3H_H3K27me3_Intensity_Normalized_Summary.csv"))
+
+kable(df_h3k27me3_summary_norm, digits = 3) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+```
+
+
+```{r}
+# Calculate statistical significance of difference in H3K27me3 mean intensity between all 4 groups using k-w test followed by Dunns if significant
+
+kw_test_h3k27me3 <- df_h3k27me3_long %>%
+  kruskal_test(H3K27me3_mean_norm ~ Doxy_Obj)
+
+if(kw_test_h3k27me3$p < 0.05){
+  stat_test_h3k27me3 <- df_h3k27me3_long %>%
+    dunn_test(H3K27me3_mean_norm ~ Doxy_Obj, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  stat_test_h3k27me3 <- kw_test_h3k27me3
+}
+
+# Write statistics to CSV
+write_csv(stat_test_h3k27me3, file.path(output_dir, "FigureS3H_H3K27me3_Norm_Intensity_Stats.csv"))
+
+kable(stat_test_h3k27me3, digits = 3) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE
+  )
+
+```
+
+
+
+```{r}
+# Calculate effect size of RCC1 on Nuc and MN H3K27me3 mean intensity using cohen's D
+results_h3k27me3 <- calculate_effect_size(df_h3k27me3_long, 
+                                          object_var = "Object",
+                                          test_var = "H3K27me3_mean_norm")
+
+# Write effect size result to CSV
+effect_size_h3k27me3 <- results_h3k27me3 %>%
+  filter(!is.na(cohens_d))
+
+write_csv(effect_size_h3k27me3, file.path(output_dir, "FigureS3H_H3K27me3_Intensity_Effect_Size.csv"))
+
+# Display as kbl
+effect_size_h3k27me3 %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Visualize H3K27me3 mean intensity as a beeswarm plot with median and 95% CI, with Doxy and Object on x-axis
+
+p_h3k27me3 <- ggplot(df_h3k27me3_long, aes(x = Doxy_Obj, y = H3K27me3_mean_norm, color = Object)) +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  scale_color_manual(values = bulk_rupt_drug) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0), "inches")
+  ) +
+  geom_beeswarm_rast(alpha = 0.05, size = 0.2, cex = 0.15) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black", position = position_dodge(width = 0.5)) +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. H3K27me3 mean int."
+  ) +
+  scale_y_continuous(limits = c(0, 15), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Ctrl\nNuc", "RCC1-\nH2A\nNuc", "Ctrl\nMN", "RCC1-\nH2A\nMN")) +
+  stat_pvalue_manual(stat_test_h3k27me3, label = "p.adj.signif", label.size = 2.8, tip.length = 0.01, step.increase = 0.1) +
+  geom_text(data = df_h3k27me3_summary_norm, aes(x = Doxy_Obj, y = 0, label = n, group = Doxy_Obj), position = position_dodge(width = 0.5), vjust = -0.5, color = "black", size = 1.5)
+
+# Save plot ---
+ggsave(
+  filename = file.path(output_dir, "FigureS3H_H3K27me3_Intensity.svg"),
+  plot = p_h3k27me3,
+  width = 2,
+  height = 1.67,
+  dpi = 600
+)
+
+p_h3k27me3
+
+```
+# Figure 4F
+### MN integrity RCC1 oe
+Data: RCC1 MNFinder/MNFinder_final_classified_MN_only.csv
+```{r}
+RCC1_MN_integrity <- read_csv("data/MNFinder_final_classified_MN only.csv") %>%
+  filter(RCC1 != "Mut") %>%
+  mutate(Doxy = factor(Doxy, levels = c("Control", "RCC1-H2A")))
+
+# Create summary table of MN integrity for each Doxy condition
+RCC1_MN_integrity_summary <- RCC1_MN_integrity %>%
+  group_by(Doxy, Replicate) %>%
+  summarise(total = n(),
+            intact = sum(MN_integrity == "intact"),
+            rupt = sum(MN_integrity == "ruptured")) %>%
+  mutate(prop_intact = intact/total)
+
+# Write summary to CSV
+write_csv(RCC1_MN_integrity_summary, file.path(output_dir, "Figure4F_RCC1_OE_MN_Integrity_Summary.csv"))
+
+# Display as kbl
+RCC1_MN_integrity_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+```{r}
+# Calculate statistical significance of difference in proportion of intact MN between Doxy conditions using GEE
+
+# Manually make a replicate_id column for GEE
+RCC1_MN_integrity_summary <- RCC1_MN_integrity_summary %>%
+  ungroup() %>%
+   arrange(Replicate, Doxy) %>%
+   mutate(clean_id = c(1,1,2,2,3,3,4,4))
+
+# Run GEE model
+model_RCC1 <- geeglm(cbind(intact, rupt) ~ Doxy, 
+                     id = clean_id, 
+                     data = RCC1_MN_integrity_summary, 
+                     family = binomial, 
+                     corstr = "exchangeable")
+
+summary(model_RCC1)
+
+# Extract population means, SE, and 95% CI for each Label group
+emm_RCC1 <- emmeans(model_RCC1, ~ Doxy, type = "response")
+gee_RCC1_estimates <- as.data.frame(emm_RCC1)
+
+# Create stats table for plotting with stat_pvalue_manual using p-value from GEE model
+stat_table_RCC1 <- as.data.frame(summary(model_RCC1)$coefficients) %>%
+  rownames_to_column(var = "group") %>%
+  filter(group != "(Intercept)") %>%
+  mutate(
+      p.value = `Pr(>|W|)`,
+      p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"),
+    y.position = 0.9,
+    group1 = "Control",
+    group2 = "RCC1-H2A"
+  ) %>%
+  dplyr::select(group1, group2, Estimate, Std.err, Wald, p.value, p.signif, y.position)
+
+# Write stats to csv
+write_csv(stat_table_RCC1, file.path(output_dir, "Figure4F_RCC1_OE_MN_Integrity_Stats_GEE.csv"))
+
+# Display as kbl
+stat_table_RCC1 %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+```{r}
+# Visualize RCC1 MN integrity data ----
+p_RCC1_MN_integrity <- ggplot(gee_RCC1_estimates, aes(x = Doxy, y = prob, fill = Doxy)) +
+  geom_bar(stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_beeswarm(data = RCC1_MN_integrity_summary, aes(x = Doxy, y = prop_intact), size = 1, color = "darkgray", alpha = 0.8) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.2, position = position_dodge(width = 0.9), line.width = 0.4) +
+  scale_y_continuous(limits = c(0, 1), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("Ctrl", "RCC1-\nH2A")) +
+  scale_fill_manual(values = bulk_rupt_drug) +
+  labs(x = "", 
+       y = "Intact proportion") +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  theme(legend.position = "none",
+    plot.margin = unit(c(0.05, 0.05, 0.05, 0.05), "inches")) +
+  geom_text(data = RCC1_MN_integrity_summary %>% group_by(Doxy) %>% summarise(n = sum(total)), aes(x = Doxy, y = 0, label = n), vjust = -0.5, color = "black", size = 1.5) +
+  stat_pvalue_manual(stat_table_RCC1, label = "p.signif", label.size = 2.8, bracket.nudge.y = 0.05)
+
+# Save plot
+ggsave(filename = file.path(output_dir, "Figure4F_RCC1_OE_MN_Integrity.svg"),
+       plot = p_RCC1_MN_integrity,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_RCC1_MN_integrity
+```
+
+
+# Figure S3I
+### Effect sizes for export, H3K27Ac loss, H3K27me3 loss for RCC1 OE for MN
+```{r}
+# Recalculate effect sizes for IER, H3K27Ac and H3K27me3 with confidence intervals and p-values
+
+# Calculate effect size for H3K27Ac
+effect_size_h3k27ac_full <- calculate_effect_size(df_h3k27ac_long, 
+                                                    object_var = "Object", 
+                                                    doxy_var = "Doxy", 
+                                                    test_var = "H3K27Ac_mean_norm")
+
+# Calculate effect size for H3K27me3
+effect_size_h3k27me3_full <- calculate_effect_size(df_h3k27me3_long, 
+                                                     object_var = "Object", 
+                                                     doxy_var = "Doxy", 
+                                                     test_var = "H3K27me3_mean_norm")
+
+# Calculate effect size for initial export rate
+effect_size_ier_full <- calculate_effect_size(RCC1_ier, 
+                                                 object_var = "Object", 
+                                                 doxy_var = "Doxy", 
+                                                 test_var = "IER_xy_slope")
+
+# Combine all effect sizes into a single table and filter for MN only
+combined_effect_sizes_MN <- bind_rows(
+  effect_size_ier_full %>% mutate(Metric = "Initial Export Rate"),
+  effect_size_h3k27ac_full %>% mutate(Metric = "H3K27Ac Mean Intensity"),
+  effect_size_h3k27me3_full %>% mutate(Metric = "H3K27me3 Mean Intensity")
+) %>%
+  filter(Object == "MN") %>%
+  dplyr::select(Metric, cohens_d, magnitude, ci_formatted, p_value_formatted)
+  
+
+# Write combined effect sizes to CSV
+write_csv(combined_effect_sizes_MN, file.path(output_dir, "FigureS3I_Effect_Sizes_RCC1_OE_MN.csv"))
+
+
+# Display as gt table
+Table_1 <- combined_effect_sizes_MN %>%
+  gt() %>%
+  cols_label(
+    Metric = "Predictor",
+    cohens_d = md("Cohen's *d*"),
+    magnitude = "Magnitude",
+    ci_formatted = "95% CI",
+    p_value_formatted = md("*p*")
+  ) %>%
+  tab_header(title = "Effect Sizes for Key Predictors: MN") %>%
+  cols_align(align = "center", columns = c(cohens_d, ci_formatted, p_value_formatted))
+
+# Save as PDF
+gtsave(Table_1, filename = file.path(output_dir, "FigureS3I_Effect_Sizes_RCC1_OE_MN.pdf"))
+
+Table_1
+```
+
+# Figure S3K
+### Part1: RCC1 intensity nucelofection thresholding
+Data: rcc1h2a_gfp_quant.csv
+
+- thresholded data based on RCC1 expression to only include RCC1 overexpressing cells in rcc1h2a cells
+
+```{r}
+# Load data ---
+rcc1_nuf_int <- read_csv(here("data","rcc1h2a_gfp_quant.csv")) %>%
+  mutate(sample = paste(treat, nuclei, sep = "_")) %>%
+  mutate(sample = factor(sample, levels = c("neg_p", "rcc1h2a_p", "neg_m", "rcc1h2a_m")))
+
+# Normalize rcc1_mean values to median of neg_p values for each date
+rcc1_nuf_int <- rcc1_nuf_int %>%
+  group_by(date) %>%
+  mutate(median_neg_p = median(rcc1_mean[nuclei == "p" & treat == "neg"], na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(rcc1_mean_norm = rcc1_mean / median_neg_p)
+
+# Summarize normalized RCC1 intensity values for MN and N in each treatment condition
+rcc1_nuf_int_summary <- rcc1_nuf_int %>%
+  group_by(sample) %>%
+  summarise(n = n(), rcc1_mean_norm_median = median(rcc1_mean_norm), 
+            rcc1_mean_norm_sd = sd(rcc1_mean_norm))
+
+# Display as kbl
+rcc1_nuf_int_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Visualize RCC1 nucleofection intensity data by date ----
+#ggplot(rcc1_nuf_int, aes(x = interaction(sample, date), y = rcc1_mean_norm, color = date)) +
+ # geom_jitter(size = 0.2, alpha = 0.2, cex = 0.3) +
+  # Add line at y = neg_p median + neg_p sd for each date
+#geom_hline(aes(yintercept = d8_13_rcc1h2a_t), linetype = "dashed", color = "red") +
+#  geom_hline(aes(yintercept = d8_13_neg_t), linetype = "dashed", color = "blue") +
+  #geom_hline(aes(yintercept = d6_26_t), linetype = "dashed", color = "green") +
+ # theme_prism(base_size = 4, axis_text_angle = 45) +
+ # theme(legend.position = "none")
+
+```
+This thresholding is complicated, even with the normalization
+1: 6-26, threshold on norm median of neg p + 1*sd
+2. 8-13, threshold neg_p and neg_m on norm median of neg_p + 2*sd and threshold rcc1h2a_p and rcc1h2a_m on norm median of rcc1h2a_p + 2*SD
+```{r}
+# Calculate threshold 6_26 threshold for all based on neg_p
+d6_26_t <- rcc1_nuf_int %>%
+  filter(date == "6_26") %>%
+  summarise(threshold = median(rcc1_mean_norm[sample == "neg_p"], na.rm = TRUE) + 1*sd(rcc1_mean_norm[sample == "neg_p"], na.rm = TRUE)) %>%
+  pull(threshold)
+
+# Calculate threshold 8-13 for treat = neg based on neg_p
+d8_13_neg_t <- rcc1_nuf_int %>%
+  filter(date == "8_13") %>%
+  summarise(threshold = median(rcc1_mean_norm[sample == "neg_p"], na.rm = TRUE) + 1.5*sd(rcc1_mean_norm[sample == "neg_p"], na.rm = TRUE)) %>%
+  pull(threshold)
+
+# Calculate threshold 8-13 for treat = rcc1h2a based on rcc1h2a_p
+d8_13_rcc1h2a_t <- rcc1_nuf_int %>%
+  filter(date == "8_13") %>%
+  summarise(threshold = median(rcc1_mean_norm[sample == "rcc1h2a_p"], na.rm = TRUE) + 0.5*sd(rcc1_mean_norm[sample == "rcc1h2a_p"], na.rm = TRUE)) %>%
+  pull(threshold)
+
+# Add threshold column to data
+rcc1_nuf_int <- rcc1_nuf_int %>%
+  mutate(threshold = case_when(
+    date == "6_26" & treat == "neg" ~ d6_26_t,
+    date == "6_26" & treat == "rcc1h2a" ~ d6_26_t,
+    date == "8_13" & treat == "neg" ~ d8_13_neg_t,
+    date == "8_13" & treat == "rcc1h2a" ~ d8_13_rcc1h2a_t
+  ))
+
+# Add new column to indicate if rcc1_mean_norm is above threshold
+rcc1_nuf_int <- rcc1_nuf_int %>%
+  mutate(is_overexpressed = ifelse(rcc1_mean_norm > threshold, TRUE, FALSE))
+
+# Add column "expression_corr", "yes" means treat = neg rcc1_mean_norm is below threshold or treat = rcc1h2a and rcc1_mean_norm is above threshold
+rcc1_nuf_int <- rcc1_nuf_int %>%
+  mutate(expression_corr = case_when(
+    treat == "neg" & is_overexpressed == FALSE ~ "yes",
+    treat == "rcc1h2a" & is_overexpressed == TRUE ~ "yes",
+    TRUE ~ "no"
+  ))
+
+# Summarize proportion of cells where p rcc1_mean_norm is above threshold for each treat condition
+rcc1_nuf_int_summary_thresh_prop <- rcc1_nuf_int %>%
+  filter(nuclei =="p") %>%          # keep only the p nuclei
+  group_by(treat, date) %>%            # one row per cell now, so group by treat/date
+  summarise(
+    total_cells = n(),                 # number of cells that have a p nucleus
+    oe_cells = sum(is_overexpressed == TRUE),               # number of those where the p-nucleus has expression "y"
+    prop_oe = oe_cells / total_cells,
+    .groups = "drop"
+  ) %>%
+  arrange(date, treat)
+
+# Write summary to CSV
+write_csv(rcc1_nuf_int_summary_thresh_prop, file.path(output_dir, "FigureS3K_RCC1_Nucleofection_Intensity_Thresholded_Summary.csv"))
+
+# Display as kbl
+rcc1_nuf_int_summary_thresh_prop %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+
+```
+
+```{r}
+# Filter dataset for values of "cell" where nuclei = "p" and expression_cor = "yes"
+rcc1_nuf_int_filtered <- rcc1_nuf_int %>%
+   group_by(treat, date, cell) %>%
+  filter(any(nuclei == "p" & expression_corr == "yes")) %>%
+  ungroup()
+
+# Write filtered data to CSV
+write_csv(rcc1_nuf_int_filtered, file.path(output_dir, "FigureS3K_RCC1_Nucleofection_Intensity_Filtered.csv"))
+
+```
+Use data frame "rcc1_nuf_int_filtered" for statistical analysis and plotting in Figure S3K
+
+### Part 2: RCC1 intensity nucelofection analysis
+```{r}
+# Summarize normalized RCC1 intensity values for MN and N in each sample after thresholding
+rcc1_nuf_int_summary_filtered <- rcc1_nuf_int_filtered %>%
+  group_by(sample) %>%
+  summarise(n = n(), rcc1_mean_norm_median = median(rcc1_mean_norm), 
+            rcc1_mean_norm_sd = sd(rcc1_mean_norm)) %>%
+  arrange(sample)
+
+# Write summary to CSV
+write_csv(rcc1_nuf_int_summary_filtered, file.path(output_dir, "FigureS3K_RCC1_Nucleofection_Intensity_Filtered_Summary.csv"))
+
+# Display as kbl
+rcc1_nuf_int_summary_filtered %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Statistical analysis: kw followed by Dunn's comparison for sample groups of rcc1_norm_mean values
+rcc1_nuf_int_kw <- rcc1_nuf_int_filtered %>%
+  kruskal_test(rcc1_mean_norm ~ sample)
+
+if(rcc1_nuf_int_kw$p < 0.05){
+  rcc1_nuf_int_stats <- rcc1_nuf_int_filtered %>%
+    dunn_test(rcc1_mean_norm ~ sample, p.adjust.method = "BH") %>%
+    add_significance("p") %>%
+    add_xy_position()
+} else {
+  rcc1_nuf_int_stats <- rcc1_nuf_int_kw
+}
+
+# Write statistics to CSV
+
+write_csv(rcc1_nuf_int_stats, file.path(output_dir, "FigureS3K_RCC1_Nucleofection_Intensity_Stats.csv"))
+
+# Display as kbl
+rcc1_nuf_int_stats %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+
+```{r}
+# Visualize RCC1 nucleofection intensity data after thresholding ----
+p_rcc1_nuf_int <- ggplot(rcc1_nuf_int_filtered, aes(x = sample, y = rcc1_mean_norm, color = nuclei)) +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  scale_color_manual(values = c("#4A9B8E", "#5E5E5E")) +
+  theme(
+    legend.position = "none",
+    plot.margin = unit(c(0.0, 0, 0, 0.05), "inches")
+  ) +
+  geom_beeswarm(size = 0.2, alpha = 0.2, cex = 0.4) +
+  stat_summary(fun.data = median_cl, size = 0.05, color = "black") +
+  labs(
+    title = "",
+    x = "",
+    y = "Norm. RCC1 mean int. (au)"
+  ) +
+  scale_y_continuous(limits = c(0, 30), expand = c(0, 0)) +
+  stat_pvalue_manual(rcc1_nuf_int_stats, label = "p.signif", step.increase = 0.05, label.size = 2.8, tip.length = 0.01) +
+  scale_x_discrete(limits = c("neg_p", "rcc1h2a_p", "neg_m", "rcc1h2a_m"), 
+                   labels = c("Ctrl\nNuc", "RCC1-\nH2A\nNuc", "Ctrl\nMN", "RCC1-\nH2A\nMN")) +
+  geom_text(data = rcc1_nuf_int_summary_filtered, aes(x = sample, y = 28, label = n), color = "black", size = 1.5)
+
+# Save plot ---
+ggsave(
+  filename = file.path(output_dir, "FigureS3K_RCC1_Nucleofection_Intensity_Filtered.svg"),
+  plot = p_rcc1_nuf_int,
+  width = 2,
+  height = 1.67,
+  dpi = 600
+)
+
+p_rcc1_nuf_int
+```
+
+# Figure 4G
+### MN integrity RCC1 oe nucleofection
+Data: bulk rcc1h2a rupture.xlsx
+```{r}
+# Load data ---
+rcc1_nuf_mn_integrity <- read_excel("data/bulk rcc1h2a rupture.xlsx")
+
+# Filter out low rcc1 expressing cells (keep NA and "H" only)
+rcc1_nuf_mn_integrity_high <- rcc1_nuf_mn_integrity %>%
+  filter(is.na(intensity) | intensity == "H")
+
+# Create summary table of MN integrity for each treat condition and date
+rcc1_nuf_mn_integrity_summary <- rcc1_nuf_mn_integrity_high %>%
+  count(treat, date, intact, name = "n") %>%   # gets counts for each intact value
+  pivot_wider(names_from = intact, values_from = n, values_fill = 0) %>%
+  rename(rupt = `0`, intact = `1`) %>%          # adjust if intact is numeric; if logical, use TRUE/FALSE names
+  mutate(
+    total = intact + rupt,
+    prop_intact = intact / total
+  ) %>%
+  dplyr::select(treat, date, total, intact, rupt, prop_intact)
+
+# Write summary to CSV
+write_csv(rcc1_nuf_mn_integrity_summary, file.path(output_dir, "Figure4G_RCC1_Nucleofection_MN_Integrity_Summary.csv"))
+
+# Display as kbl
+rcc1_nuf_mn_integrity_summary %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+```{r}
+# Summarize n values and proportion intact by treat
+rcc1_nuf_mn_integrity_summary_pool <- rcc1_nuf_mn_integrity_summary %>%
+  group_by(treat) %>%
+  summarise(
+    total = sum(total),
+    intact = sum(intact),
+    rupt = sum(rupt)
+  ) %>%
+  mutate(
+    prop_intact = intact / total
+  )
+# Write summary to CSV
+write_csv(rcc1_nuf_mn_integrity_summary_pool, file.path(output_dir, "Figure4G_RCC1_Nucleofection_MN_Integrity_Summary_by_Treat.csv"))
+
+# Display as kbl
+rcc1_nuf_mn_integrity_summary_pool %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+```{r}
+# Statistical analysis of MN integrity for replicates after nucleofection using GEE
+# Manually make a replicate_id column for GEE
+rcc1_nuf_mn_integrity_summary <- rcc1_nuf_mn_integrity_summary %>%
+  ungroup() %>%
+   arrange(date, treat) %>%
+   mutate(clean_id = c(1,1,2,2,3,3))
+
+rcc1_nuf_mn_integrity_summary
+```
+
+
+```{r}
+# Run GEE model
+model_rcc1_nuf <- geeglm(cbind(intact, rupt) ~ treat, 
+                     id = clean_id, 
+                     data = rcc1_nuf_mn_integrity_summary, 
+                     family = binomial, 
+                     corstr = "exchangeable")
+
+summary(model_rcc1_nuf)
+
+# Extract population means, SE, and 95% CI for each treat group
+emm_rcc1_nuf <- emmeans(model_rcc1_nuf, ~ treat, type = "response")
+gee_rcc1_nuf_estimates <- as.data.frame(emm_rcc1_nuf)
+
+# Create stats table for plotting with stat_pvalue_manual using p-value from GEE model
+stat_table_rcc1_nuf <- as.data.frame(summary(model_rcc1_nuf)$coefficients) %>%
+  rownames_to_column(var = "group") %>%
+  filter(group != "(Intercept)") %>%
+  mutate(
+      p.value = `Pr(>|W|)`,
+      p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01 ~ "**",
+      p.value < 0.05 ~ "*",
+      p.value < 0.1 ~ "ns",
+      TRUE ~ "ns"),
+    y.position = 0.9,
+    group1 = "ctrl",
+    group2 = "rcc1h2a"
+  ) %>%
+  dplyr::select(group1, group2, Estimate, Std.err, Wald, p.value, p.signif, y.position)
+
+# Write stats to csv
+write_csv(stat_table_rcc1_nuf, file.path(output_dir, "Figure4G_RCC1_Nucleofection_MN_Integrity_Stats_GEE.csv"))
+
+# Display as kbl
+stat_table_rcc1_nuf %>%
+  kbl() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed", "responsive"), full_width = F)
+```
+
+```{r}
+# Visualize RCC1 nucleofection MN integrity data after thresholding ----
+p_rcc1_nuf_mn_integrity <- ggplot(gee_rcc1_nuf_estimates, aes(x = treat, y = prob, fill = treat)) +
+  geom_bar(stat = "identity", position = "dodge", alpha = 0.7) +
+  geom_beeswarm(data = rcc1_nuf_mn_integrity_summary, aes(x = treat, y = prop_intact), size = 1, color = "darkgray", alpha = 0.8) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.2, position = position_dodge(width = 0.9), line.width = 0.3) +
+  scale_y_continuous(limits = c(0, 1.2), breaks = seq(0, 1, by = 0.2), expand = c(0, 0)) +
+  scale_x_discrete(labels = c("ctrl" = "Ctrl", "rcc1h2a" = "RCC1-\nH2A")) +
+  scale_fill_manual(values = bulk_rupt_drug) +
+  labs(x = "", 
+       y = "Intact proportion") +
+  theme_prism(base_size = 8, base_fontface = "plain", base_line_size = 0.4,  axis_text_angle = 0) +
+  theme(legend.position = "none",
+    plot.margin = unit(c(0.05, 0.05, 0.05, 0.05), "inches")) +
+  geom_text(data = rcc1_nuf_mn_integrity_summary %>% group_by(treat) %>% summarise(n = sum(total)), aes(x = treat, y = 0, label = n), vjust = -0.5, color = "black", size = 1.5) +
+  stat_pvalue_manual(stat_table_rcc1_nuf, label = "p.signif", label.size = 2.8, bracket.nudge.y = 0.15)
+
+# Save plot
+ggsave(filename = file.path(output_dir, "Figure4G_RCC1_Nucleofection_MN_Integrity.svg"),
+       plot = p_rcc1_nuf_mn_integrity,
+       width = 1.25,
+       height = 1.67,
+       dpi = 600)
+
+p_rcc1_nuf_mn_integrity
+```
+
+
+
+
+
+
